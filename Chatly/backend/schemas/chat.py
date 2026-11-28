@@ -52,7 +52,7 @@ class Message(BaseModel):
     edited_at: datetime | None = None
     deleted: bool = False
     reply_to: ReplyPreview | None = None
-    reactions: list[ReactionSummary] = Field(default_factory=list)  # aplazado: vacío
+    reactions: list[ReactionSummary] = Field(default_factory=list)
     read: ReadStatus | None = None
     system_event: str | None = None  # solo si type == "system"
     system_data: dict | None = None  # solo si type == "system"
@@ -149,6 +149,29 @@ class SendMessageBody(BaseModel):
 class SendMessageResponse(BaseModel):
     message: Message
     idempotent_replay: bool = False
+
+
+class EditMessageBody(BaseModel):
+    """Cuerpo de `PATCH /api/messages/{id}` (§8.3, Q11/Q33/Q84).
+
+    El máximo de 4.000 lo aplica el repositorio para responder
+    `message_too_long` (§8.2) en lugar de un `validation_error` genérico.
+    """
+
+    content: str = Field(min_length=1)
+
+
+# Alias de compatibilidad con el nombre habitual en los contratos.
+UpdateMessageBody = EditMessageBody
+
+
+class ReactionBody(BaseModel):
+    """Cuerpo de `PUT /api/messages/{id}/reaction` (§8.5, Q12)."""
+
+    emoji: Literal["👍", "❤️", "😂", "😮", "😢", "🙏", "✅"]
+
+
+SetReactionBody = ReactionBody
 
 
 class DirectMessageBody(BaseModel):

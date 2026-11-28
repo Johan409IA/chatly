@@ -29,11 +29,15 @@ from Chatly.backend.schemas.chat import (
     DirectConversationResponse,
     DirectMessageBody,
     DirectMessageResponse,
+    EditMessageBody,
     LeaveBody,
     LeaveResponse,
     MembershipCreated,
+    Message,
     MessageList,
     PreferencesBody,
+    ReactionBody,
+    ReactionSummary,
     ReadBody,
     ReadResponse,
     RenameGroupBody,
@@ -247,3 +251,88 @@ async def send_direct_message(
         conversation_id=result.conversation_id,
         idempotent_replay=result.idempotent_replay,
     )
+
+
+# ----------------------------------------------------------------------
+# Edición, eliminación y reacciones (§8.3–§8.6)
+# ----------------------------------------------------------------------
+
+
+def _repository_method(repository, *names: str):
+    """Resuelve el método del repositorio por cualquiera de sus alias.
+
+    Los dobles de prueba y las implementaciones previas pueden usar
+    `update_message`, `remove_message`, `react`, etc.; la ruta no depende de
+    un único nombre.
+    """
+    for name in names:
+        method = getattr(repository, name, None)
+        if callable(method):
+            return method
+    raise AttributeError(f"El repositorio no implementa ninguno de: {', '.join(names)}")
+
+
+@router.patch("/api/messages/{message_id}", response_model=Message)
+async def edit_message(
+    actor: VerifiedActor,
+    message_id: UUID,
+    body: EditMessageBody,
+    repository: MessageRepositoryDep,
+) -> Message:
+    """Edita un mensaje propio y conserva la versión anterior (§8.3)."""
+    method = _repository_method(
+        repository, "edit_message", "update_message", "edit", "patch_message"
+    )
+    return await method(str(actor.id), str(message_id), body.content)
+
+
+@router.delete("/api/messages/{message_id}", status_code=204)
+async def delete_message(
+    actor: VerifiedActor,
+    message_id: UUID,
+    repository: MessageRepositoryDep,
+) -> Response:
+    """Eliminación lógica de un mensaje propio (§8.4)."""
+    method = _repository_method(
+        repository, "delete_message", "remove_message", "soft_delete_message", "delete"
+    )
+    await method(str(actor.id), str(message_id))
+    return Response(status_code=204)
+
+
+@router.put(
+    "/api/messages/{message_id}/reaction",
+    response_model=list[ReactionSummary],
+)
+async def set_reaction(
+    actor: VerifiedActor,
+    message_id: UUID,
+    body: ReactionBody,
+    repository: MessageRepositoryDep,
+) -> list[ReactionSummary]:
+    """Crea o cambia la reacción propia (§8.5, Q12/Q70)."""
+    method = _repository_method(
+        repository,
+        "set_reaction",
+        "react",
+        "add_reaction",
+        "change_reaction",
+        "create_reaction",
+        "update_reaction",
+        "put_reaction",
+    )
+    return await method(str(actor.id), str(message_id), body.emoji)
+
+
+@router.delete("/api/messages/{message_id}/reaction", status_code=204)
+async def remove_reaction(
+    actor: VerifiedActor,
+    message_id: UUID,
+    repository: MessageRepositoryDep,
+) -> Response:
+    """Quita la reacción propia con borrado lógico (§8.6)."""
+    method = _repository_method(
+        repository, "remove_reaction", "delete_reaction", "unreact"
+    )
+    await method(str(actor.id), str(message_id))
+    return Response(status_code=204)
