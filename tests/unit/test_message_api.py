@@ -35,6 +35,7 @@ from Chatly.backend.schemas.chat import (
     MessageAuthor,
     MessageCursor,
     MessageList,
+    ReactionSummary,
     ReadResponse,
     ReadStatus,
     ReplyPreview,
@@ -64,16 +65,25 @@ class _StubVerifier:
         return actor
 
 
-def _mensaje(*, reply_to: ReplyPreview | None = None, read: ReadStatus | None = None) -> Message:
+def _mensaje(
+    *,
+    reply_to: ReplyPreview | None = None,
+    read: ReadStatus | None = None,
+    edited_at: datetime | None = None,
+    deleted: bool = False,
+    content: str | None = "Hola a todos",
+    reactions: list[ReactionSummary] | None = None,
+) -> Message:
     return Message(
         id=_MENSAJE_ID,
         conversation_id=_CONVERSACION_ID,
         type="text",
         author=MessageAuthor(id=_ACTOR_ID, alias="johan_dev", display_name="Johan Castillón"),
-        content="Hola a todos",
-        edited_at=None,
-        deleted=False,
+        content=content,
+        edited_at=edited_at,
+        deleted=deleted,
         reply_to=reply_to,
+        reactions=reactions or [],
         read=read,
         created_at=_BASE_TIME,
     )
@@ -90,6 +100,13 @@ class _FakeMessageRepository:
         self.last_read_message_id: UUID | None = None
         self.last_typing: tuple[str, str, bool] | None = None
         self.typing_names: list[str] = []
+        self.last_edit: tuple[str, str, str] | None = None
+        self.last_delete: tuple[str, str] | None = None
+        self.last_reaction: tuple[str, str, str] | None = None
+        self.last_unreact: tuple[str, str] | None = None
+        self.reaction_summary: list[ReactionSummary] = [
+            ReactionSummary(emoji="👍", count=1, reacted_by_me=True)
+        ]
 
     async def list_messages(
         self,
@@ -166,6 +183,30 @@ class _FakeMessageRepository:
         if self.error is not None:
             raise self.error
         return list(self.typing_names)
+
+    async def edit_message(self, actor_id: str, message_id: str, content: str) -> Message:
+        if self.error is not None:
+            raise self.error
+        self.last_edit = (actor_id, message_id, content)
+        return _mensaje(edited_at=_BASE_TIME, content=content)
+
+    async def delete_message(self, actor_id: str, message_id: str) -> None:
+        if self.error is not None:
+            raise self.error
+        self.last_delete = (actor_id, message_id)
+
+    async def set_reaction(
+        self, actor_id: str, message_id: str, emoji: str
+    ) -> list[ReactionSummary]:
+        if self.error is not None:
+            raise self.error
+        self.last_reaction = (actor_id, message_id, emoji)
+        return self.reaction_summary
+
+    async def remove_reaction(self, actor_id: str, message_id: str) -> None:
+        if self.error is not None:
+            raise self.error
+        self.last_unreact = (actor_id, message_id)
 
 
 class _FakeVerifiedProfiles:
@@ -602,3 +643,188 @@ def test_consulta_de_escritura_sin_sesion_responde_401(cliente: TestClient) -> N
     response = cliente.get(f"/api/conversations/{_CONVERSACION_ID}/typing")
 
     assert response.status_code == 401
+
+
+# ------------------------------------- PATCH /api/messages/{id} (§8.3)
+
+
+def test_editar_mensaje_propio_responde_200_con_editado(cliente: TestClient) -> None:
+    response = cliente.patch(
+        f"/api/messages/{_MENSAJE_ID}",
+        json={"content": "Texto corregido"},
+        headers=_HEADERS,
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["content"] == "Texto corregido"
+    assert body["edited_at"] is not None
+    assert cliente.fake.last_edit == (  # type: ignore[attr-defined]
+        str(_ACTOR_ID),
+        str(_MENSAJE_ID),
+        "Texto corregido",
+    )
+
+
+def test_editar_mensaje_vacio_responde_422(cliente: TestClient) -> None:
+    response = cliente.patch(
+        f"/api/messages/{_MENSAJE_ID}",
+        json={"content": ""},
+        headers=_HEADERS,
+    )
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+
+
+def test_editar_mensaje_sin_sesion_responde_401(cliente: TestClient) -> None:
+    response = cliente.patch(
+        f"/api/messages/{_MENSAJE_ID}",
+        json={"content": "Texto corregido"},
+    )
+
+    assert response.status_code == 401
+
+
+def test_editar_mensaje_ajeno_responde_403(cliente: TestClient) -> None:
+    cliente.fake.error = ForbiddenError("Solo el autor puede editar este mensaje.")  # type: ignore[attr-defined]
+    response = cliente.patch(
+        f"/api/messages/{_MENSAJE_ID}",
+        json={"content": "Texto corregido"},
+        headers=_HEADERS,
+    )
+
+    assert response.status_code == 403
+
+
+# ------------------------------------- DELETE /api/messages/{id} (§8.4)
+
+
+def test_eliminar_mensaje_propio_responde_204(cliente: TestClient) -> None:
+    response = cliente.delete(f"/api/messages/{_MENSAJE_ID}", headers=_HEADERS)
+
+    assert response.status_code == 204
+    assert cliente.fake.last_delete == (  # type: ignore[attr-defined]
+        str(_ACTOR_ID),
+        str(_MENSAJE_ID),
+    )
+
+
+def test_eliminar_mensaje_sin_sesion_responde_401(cliente: TestClient) -> None:
+    response = cliente.delete(f"/api/messages/{_MENSAJE_ID}")
+
+    assert response.status_code == 401
+
+
+def test_eliminar_mensaje_ajeno_responde_403(cliente: TestClient) -> None:
+    cliente.fake.error = ForbiddenError("Solo el autor puede eliminar este mensaje.")  # type: ignore[attr-defined]
+    response = cliente.delete(f"/api/messages/{_MENSAJE_ID}", headers=_HEADERS)
+
+    assert response.status_code == 403
+
+
+# ------------------------------ PUT/DELETE /api/messages/{id}/reaction (§8.5–8.6)
+
+
+def test_reaccionar_responde_200_con_el_resumen(cliente: TestClient) -> None:
+    response = cliente.put(
+        f"/api/messages/{_MENSAJE_ID}/reaction",
+        json={"emoji": "👍"},
+        headers=_HEADERS,
+    )
+
+    assert response.status_code == 200
+    assert response.json() == [{"emoji": "👍", "count": 1, "reacted_by_me": True}]
+    assert cliente.fake.last_reaction == (  # type: ignore[attr-defined]
+        str(_ACTOR_ID),
+        str(_MENSAJE_ID),
+        "👍",
+    )
+
+
+def test_reaccion_con_emoji_no_permitido_responde_422(cliente: TestClient) -> None:
+    response = cliente.put(
+        f"/api/messages/{_MENSAJE_ID}/reaction",
+        json={"emoji": "🍕"},
+        headers=_HEADERS,
+    )
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+
+
+def test_reaccionar_sin_sesion_responde_401(cliente: TestClient) -> None:
+    response = cliente.put(
+        f"/api/messages/{_MENSAJE_ID}/reaction",
+        json={"emoji": "👍"},
+    )
+
+    assert response.status_code == 401
+
+
+def test_quitar_reaccion_responde_204(cliente: TestClient) -> None:
+    response = cliente.delete(
+        f"/api/messages/{_MENSAJE_ID}/reaction", headers=_HEADERS
+    )
+
+    assert response.status_code == 204
+    assert cliente.fake.last_unreact == (  # type: ignore[attr-defined]
+        str(_ACTOR_ID),
+        str(_MENSAJE_ID),
+    )
+
+
+def test_quitar_reaccion_sin_sesion_responde_401(cliente: TestClient) -> None:
+    response = cliente.delete(f"/api/messages/{_MENSAJE_ID}/reaction")
+
+    assert response.status_code == 401
+
+
+def test_historial_incluye_reacciones(cliente: TestClient) -> None:
+    original = cliente.fake.list_messages  # type: ignore[attr-defined]
+
+    async def con_reacciones(*args, **kwargs):
+        return MessageList(
+            items=[
+                _mensaje(
+                    reactions=[
+                        ReactionSummary(emoji="❤️", count=2, reacted_by_me=False)
+                    ]
+                )
+            ],
+            next_cursor=None,
+        )
+
+    cliente.fake.list_messages = con_reacciones  # type: ignore[attr-defined]
+    try:
+        response = cliente.get(f"/api/conversations/{_CONVERSACION_ID}/messages", headers=_HEADERS)
+    finally:
+        cliente.fake.list_messages = original  # type: ignore[attr-defined]
+
+    assert response.status_code == 200
+    assert response.json()["items"][0]["reactions"] == [
+        {"emoji": "❤️", "count": 2, "reacted_by_me": False}
+    ]
+
+
+# --------------------------------- reglas puras de edición y reacciones
+
+
+async def test_editar_con_mas_de_cuatro_mil_responde_message_too_long() -> None:
+    repo = MessageRepository()
+    with pytest.raises(DomainError) as excinfo:
+        await repo.edit_message(str(_ACTOR_ID), str(_MENSAJE_ID), "a" * 4001)
+
+    assert excinfo.value.code == ErrorCode.MESSAGE_TOO_LONG
+
+
+async def test_editar_solo_espacios_responde_422() -> None:
+    repo = MessageRepository()
+    with pytest.raises(ValidationError):
+        await repo.edit_message(str(_ACTOR_ID), str(_MENSAJE_ID), "   \n  ")
+
+
+async def test_reaccion_con_emoji_invalido_responde_422() -> None:
+    repo = MessageRepository()
+    with pytest.raises(ValidationError):
+        await repo.set_reaction(str(_ACTOR_ID), str(_MENSAJE_ID), "🍕")

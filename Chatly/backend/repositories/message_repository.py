@@ -39,6 +39,7 @@ from Chatly.backend.schemas.chat import (
     MessageAuthor,
     MessageCursor,
     MessageList,
+    ReactionSummary,
     ReadResponse,
     ReadStatus,
     ReplyPreview,
@@ -53,6 +54,7 @@ _MAX_CONTENT_LENGTH = 4000
 _PREVIEW_LENGTH = 80
 _DELETED_PREVIEW = "Se eliminó un mensaje"
 _POLL_PREVIEW = "Encuesta"
+_ALLOWED_EMOJIS = frozenset({"👍", "❤️", "😂", "😮", "😢", "🙏", "✅"})
 
 _AUTHOR_FIELDS = """
     a.id as autor_id, a.alias as autor_alias,
@@ -70,6 +72,81 @@ _REPLY_FIELDS = """
     (r.eliminado_en is not null) as respuesta_eliminada,
     r.evento_sistema as respuesta_evento
 """
+
+# Resumen de reacciones (§3.4, §8.5): una fila por emoji vigente. La RLS de
+# `reacciones_mensaje` ya limita la lectura a los periodos visibles del actor.
+_REACTIONS_SQL = text(
+    """
+    select mensaje_id, emoji, count(*) as cantidad,
+           bool_or(usuario_id = :actor_id) as reaccionado_por_mi
+    from public.reacciones_mensaje
+    where eliminado_en is null
+      and mensaje_id in :message_ids
+    group by mensaje_id, emoji
+    order by min(creado_en), emoji
+    """
+).bindparams(bindparam("message_ids", expanding=True))
+
+# Estado mínimo del mensaje para editar, eliminar o reaccionar. La RLS de
+# `mensajes` filtra por periodo de membresía antes de llegar aquí.
+_MESSAGE_STATE_SQL = text(
+    """
+    select id, conversacion_id, autor_id, tipo, contenido, eliminado_en
+    from public.mensajes
+    where id = :message_id
+    """
+)
+
+_INSERT_VERSION_SQL = text(
+    """
+    insert into public.versiones_mensaje (mensaje_id, contenido, editado_por)
+    values (:message_id, :content, :actor_id)
+    """
+)
+
+_UPDATE_MESSAGE_SQL = text(
+    """
+    update public.mensajes
+       set contenido = :content,
+           editado_en = now(),
+           conteo_ediciones = conteo_ediciones + 1,
+           actualizado_en = now()
+     where id = :message_id
+    """
+)
+
+_SOFT_DELETE_MESSAGE_SQL = text(
+    """
+    update public.mensajes
+       set eliminado_en = now(),
+           eliminado_por = :actor_id,
+           actualizado_en = now()
+     where id = :message_id
+       and eliminado_en is null
+    """
+)
+
+# `on conflict` sobre el índice parcial `uq_reacciones_activas`: crear o
+# cambiar el emoji en una sola sentencia (Q12, Q70).
+_UPSERT_REACTION_SQL = text(
+    """
+    insert into public.reacciones_mensaje (mensaje_id, usuario_id, emoji)
+    values (:message_id, :actor_id, :emoji)
+    on conflict (mensaje_id, usuario_id) where eliminado_en is null
+    do update set emoji = excluded.emoji, actualizado_en = now()
+    """
+)
+
+_REMOVE_REACTION_SQL = text(
+    """
+    update public.reacciones_mensaje
+       set eliminado_en = now(),
+           actualizado_en = now()
+     where mensaje_id = :message_id
+       and usuario_id = :actor_id
+       and eliminado_en is null
+    """
+)
 
 # Historial de una conversación: el índice `ix_mensajes_conversacion_cursor`
 # cubre el filtro y el orden descendente; se invierte en Python. El lateral
@@ -259,7 +336,7 @@ def _reply_preview(row) -> ReplyPreview | None:
     return ReplyPreview(id=row.respuesta_id, author_alias=row.respuesta_alias, preview=preview)
 
 
-def _build_message(row) -> Message:
+def _build_message(row, reactions: list[ReactionSummary] | None = None) -> Message:
     """Convierte una fila del historial al DTO `Message` (§3.4)."""
     author = None
     if row.autor_id is not None:
@@ -290,6 +367,7 @@ def _build_message(row) -> Message:
         edited_at=row.editado_en,
         deleted=deleted,
         reply_to=_reply_preview(row),
+        reactions=reactions or [],
         read=read,
         system_event=row.evento_sistema,
         system_data=row.datos_evento,
@@ -350,7 +428,12 @@ class MessageRepository:
                     },
                 )
             ).all()
-        items = [_build_message(row) for row in reversed(rows)]
+            reactions = await self._reactions_by_message(
+                session, [row.id for row in rows], actor
+            )
+        items = [
+            _build_message(row, reactions.get(row.id, [])) for row in reversed(rows)
+        ]
         next_cursor = None
         if len(rows) == page_size and rows:
             oldest = rows[-1]
@@ -386,7 +469,7 @@ class MessageRepository:
             ).first()
             if replay is not None:
                 return SendResult(
-                    message=_build_message(replay),
+                    message=await self._build_message_with_reactions(session, replay, actor),
                     idempotent_replay=True,
                     conversation_id=replay.conversacion_id,
                 )
@@ -443,12 +526,12 @@ class MessageRepository:
                 ).first()
                 if replay is not None:
                     return SendResult(
-                        message=_build_message(replay),
+                        message=await self._build_message_with_reactions(session, replay, actor),
                         idempotent_replay=True,
                         conversation_id=replay.conversacion_id,
                     )
                 raise self._translate_integrity(exc) from None
-            message = await self._load_message(session, inserted.id)
+            message = await self._load_message(session, inserted.id, actor)
         return SendResult(
             message=message,
             idempotent_replay=False,
@@ -490,7 +573,7 @@ class MessageRepository:
             ).first()
             if replay is not None:
                 return SendResult(
-                    message=_build_message(replay),
+                    message=await self._build_message_with_reactions(session, replay, actor),
                     idempotent_replay=True,
                     conversation_id=replay.conversacion_id,
                 )
@@ -551,12 +634,12 @@ class MessageRepository:
                 ).first()
                 if replay is not None:
                     return SendResult(
-                        message=_build_message(replay),
+                        message=await self._build_message_with_reactions(session, replay, actor),
                         idempotent_replay=True,
                         conversation_id=replay.conversacion_id,
                     )
                 raise self._translate_integrity(exc) from None
-            message = await self._load_message(session, inserted.id)
+            message = await self._load_message(session, inserted.id, actor)
         return SendResult(
             message=message,
             idempotent_replay=False,
@@ -631,6 +714,153 @@ class MessageRepository:
             last_read_at=row.ultimo_leido_en,
         )
 
+    async def edit_message(self, actor_id: str, message_id: str, content: str) -> Message:
+        """Edita un mensaje propio y conserva la versión anterior (§8.3).
+
+        Solo el autor con membresía activa, sin límite de tiempo (Q11, Q84).
+        La versión anterior se guarda en `versiones_mensaje` antes de
+        actualizar `contenido`, `editado_en` y `conteo_ediciones` (Q33).
+        """
+        actor = UUID(actor_id)
+        message = UUID(message_id)
+        cleaned = content.strip()
+        if not cleaned:
+            raise ValidationError("Escribe un mensaje antes de guardarlo.")
+        if len(cleaned) > _MAX_CONTENT_LENGTH:
+            raise DomainError(
+                ErrorCode.MESSAGE_TOO_LONG,
+                "El mensaje no puede superar los 4.000 caracteres.",
+                status_code=422,
+            )
+        async with actor_transaction(actor) as session:
+            row = await self._load_message_state(session, message)
+            if row.tipo != "text":
+                raise ForbiddenError("Solo puedes editar mensajes de texto.")
+            if row.autor_id != actor:
+                raise ForbiddenError("Solo el autor puede editar este mensaje.")
+            await self._require_active_membership(session, actor, row.conversacion_id)
+            await session.execute(
+                _INSERT_VERSION_SQL,
+                {
+                    "message_id": message,
+                    "content": row.contenido,
+                    "actor_id": actor,
+                },
+            )
+            await session.execute(
+                _UPDATE_MESSAGE_SQL,
+                {"message_id": message, "content": cleaned},
+            )
+            return await self._load_message(session, message, actor)
+
+    async def delete_message(self, actor_id: str, message_id: str) -> None:
+        """Eliminación lógica de un mensaje propio (§8.4, Q11/Q85).
+
+        No borra la fila: fija `eliminado_en` y `eliminado_por`. La consulta
+        normal devuelve `deleted = true` y `content = null`.
+        """
+        actor = UUID(actor_id)
+        message = UUID(message_id)
+        async with actor_transaction(actor) as session:
+            row = await self._load_message_state(session, message, allow_deleted=True)
+            if row.eliminado_en is not None:
+                return
+            if row.tipo not in ("text", "poll"):
+                raise ForbiddenError("Este mensaje no se puede eliminar.")
+            if row.autor_id != actor:
+                raise ForbiddenError("Solo el autor puede eliminar este mensaje.")
+            await self._require_active_membership(session, actor, row.conversacion_id)
+            await session.execute(
+                _SOFT_DELETE_MESSAGE_SQL,
+                {"message_id": message, "actor_id": actor},
+            )
+
+    async def set_reaction(
+        self, actor_id: str, message_id: str, emoji: str
+    ) -> list[ReactionSummary]:
+        """Crea o cambia la reacción propia y devuelve el resumen (§8.5).
+
+        Una sola reacción vigente por usuario y mensaje (Q12, Q70); cambiar
+        el emoji actualiza la fila vigente en lugar de crear otra.
+        """
+        actor = UUID(actor_id)
+        message = UUID(message_id)
+        if emoji not in _ALLOWED_EMOJIS:
+            raise ValidationError("Ese emoji no está permitido.")
+        async with actor_transaction(actor) as session:
+            row = await self._load_message_state(session, message)
+            if row.tipo not in ("text", "poll"):
+                raise ForbiddenError("Este mensaje no admite reacciones.")
+            await self._require_active_membership(session, actor, row.conversacion_id)
+            await session.execute(
+                _UPSERT_REACTION_SQL,
+                {"message_id": message, "actor_id": actor, "emoji": emoji},
+            )
+            reactions = await self._reactions_by_message(session, [message], actor)
+        return reactions.get(message, [])
+
+    async def remove_reaction(self, actor_id: str, message_id: str) -> None:
+        """Quita la reacción propia con borrado lógico (§8.6)."""
+        actor = UUID(actor_id)
+        message = UUID(message_id)
+        async with actor_transaction(actor) as session:
+            row = await self._load_message_state(session, message)
+            await self._require_active_membership(session, actor, row.conversacion_id)
+            await session.execute(
+                _REMOVE_REACTION_SQL,
+                {"message_id": message, "actor_id": actor},
+            )
+
+    async def _load_message_state(self, session, message_id: UUID, *, allow_deleted: bool = False):
+        """Carga el estado mínimo del mensaje o lanza 404 si no es visible."""
+        row = (
+            await session.execute(_MESSAGE_STATE_SQL, {"message_id": message_id})
+        ).first()
+        if row is None or (row.eliminado_en is not None and not allow_deleted):
+            raise NotFoundError("El mensaje no está disponible.")
+        return row
+
+    async def _require_active_membership(self, session, actor: UUID, conversation: UUID) -> None:
+        """Exige una membresía activa en la conversación del mensaje."""
+        membership = (
+            await session.execute(
+                _MEMBERSHIP_SQL,
+                {"conversation_id": conversation, "actor_id": actor},
+            )
+        ).first()
+        if membership is None:
+            raise NotFoundError("La conversación no existe.")
+        if membership.salido_en is not None:
+            raise ForbiddenError("Ya no perteneces a esta conversación.")
+
+    async def _reactions_by_message(
+        self, session, message_ids: list[UUID], actor: UUID
+    ) -> dict[UUID, list[ReactionSummary]]:
+        """Resúmenes de reacciones agrupados por mensaje (§3.4)."""
+        if not message_ids:
+            return {}
+        rows = (
+            await session.execute(
+                _REACTIONS_SQL,
+                {"message_ids": list(message_ids), "actor_id": actor},
+            )
+        ).all()
+        result: dict[UUID, list[ReactionSummary]] = {}
+        for row in rows:
+            result.setdefault(row.mensaje_id, []).append(
+                ReactionSummary(
+                    emoji=row.emoji,
+                    count=int(row.cantidad),
+                    reacted_by_me=bool(row.reaccionado_por_mi),
+                )
+            )
+        return result
+
+    async def _build_message_with_reactions(self, session, row, actor: UUID) -> Message:
+        """Construye un `Message` con las reacciones vigentes del actor."""
+        reactions = await self._reactions_by_message(session, [row.id], actor)
+        return _build_message(row, reactions.get(row.id, []))
+
     async def record_typing(
         self, actor_id: str, conversation_id: str, *, is_typing: bool
     ) -> None:
@@ -675,8 +905,10 @@ class MessageRepository:
             rows = (await session.execute(_ALIAS_SQL, {"user_ids": user_ids})).all()
         return [row.nombre for row in rows]
 
-    async def _load_message(self, session, message_id: UUID) -> Message:
-        """Recarga el mensaje insertado con su autor y su respuesta."""
+    async def _load_message(
+        self, session, message_id: UUID, actor_id: UUID | None = None
+    ) -> Message:
+        """Recarga el mensaje insertado con su autor, respuesta y reacciones."""
         row = (
             await session.execute(
                 text(
@@ -698,7 +930,10 @@ class MessageRepository:
         ).first()
         if row is None:
             raise NotFoundError("El mensaje no está disponible.")
-        return _build_message(row)
+        if actor_id is None:
+            return _build_message(row)
+        reactions = await self._reactions_by_message(session, [row.id], actor_id)
+        return _build_message(row, reactions.get(row.id, []))
 
     @staticmethod
     def _translate_integrity(exc: IntegrityError) -> DomainError:

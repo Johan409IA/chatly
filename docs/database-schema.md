@@ -534,8 +534,9 @@ create index ix_versiones_mensaje_mensaje
     on public.versiones_mensaje (mensaje_id, creado_en desc);
 ```
 
-- Se inserta una fila con el contenido **anterior** antes de cada edición (no se guarda como JSON dentro de `mensajes`).
-- No hay interfaz de consulta en V1 (Q33); la tabla existe para trazabilidad.
+- Se inserta una fila con el contenido **anterior** antes de cada edición (no se guarda como JSON dentro de `mensajes`). La inserción ocurre en la misma transacción que actualiza `mensajes.contenido`, `mensajes.editado_en` y `mensajes.conteo_ediciones`.
+- No hay interfaz de consulta en V1 (Q33); la tabla existe para trazabilidad y auditoría.
+- Solo el backend (`chatly_app`) puede leer y escribir esta tabla (RLS en `0007_rls`).
 
 ---
 
@@ -556,6 +557,8 @@ create table public.reacciones_mensaje (
 );
 
 -- Una sola reacción vigente por usuario y mensaje (Q12, Q70)
+-- El índice parcial soporta el upsert atómico: `INSERT ... ON CONFLICT
+-- (mensaje_id, usuario_id) WHERE eliminado_en IS NULL DO UPDATE SET emoji = EXCLUDED.emoji`
 create unique index uq_reacciones_activas
     on public.reacciones_mensaje (mensaje_id, usuario_id)
     where eliminado_en is null;
@@ -564,7 +567,8 @@ create index ix_reacciones_mensaje on public.reacciones_mensaje (mensaje_id)
     where eliminado_en is null;
 ```
 
-- Cambiar de emoji actualiza la fila vigente; quitar la reacción fija `eliminado_en`.
+- **Upsert atómico**: crear o cambiar la reacción usa `INSERT ... ON CONFLICT ON CONSTRAINT uq_reacciones_activas DO UPDATE SET emoji = EXCLUDED.emoji, actualizado_en = now()`. Esto garantiza que solo existe una fila vigente (`eliminado_en IS NULL`) por usuario y mensaje.
+- Cambiar de emoji actualiza la fila vigente; quitar la reacción fija `eliminado_en` (borrado lógico).
 - El conjunto de emojis es cerrado (Q12). `❤️` incluye el selector de variación; el frontend debe enviar exactamente el mismo valor.
 - Las reacciones de antiguos integrantes no se pueden crear ni modificar; solo se muestran dentro de sus periodos visibles (Q104).
 
