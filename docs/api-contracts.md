@@ -625,13 +625,20 @@ Respuesta:
 ```
 
 - Solo el autor, mientras sea miembro activo, sin límite de tiempo (Q11, Q84).
-- Guarda la versión anterior en `message_versions` y actualiza `edited_at` (Q33).
+- Guarda la versión anterior en `versiones_mensaje` y actualiza `edited_at` y `conteo_ediciones` (Q33).
 - Respuesta `200` con `Message`.
-- Errores: `forbidden`, `message_too_long`.
+- Errores:
+  - `403 forbidden`: no es el autor o no tiene membresía activa.
+  - `404 not_found`: mensaje no existe o no es visible (eliminado).
+  - `422 message_too_long`: más de 4.000 caracteres.
+  - `422 validation_error`: contenido vacío.
 
 ### 8.4 `DELETE /api/messages/{id}`
 
 Borrado lógico. Solo el autor activo (Q11). Respuesta `204`. El contenido no se devuelve en consultas normales (Q85).
+- Errores:
+  - `403 forbidden`: no es el autor o no tiene membresía activa.
+  - `404 not_found`: mensaje no existe o no es visible.
 
 ### 8.5 `PUT /api/messages/{id}/reaction`
 
@@ -642,11 +649,36 @@ Borrado lógico. Solo el autor activo (Q11). Respuesta `204`. El contenido no se
 - Emojis permitidos: `👍 ❤️ 😂 😮 😢 🙏 ✅` (Q12).
 - Una reacción vigente por usuario y mensaje; cambiar reemplaza (Q12, Q70).
 - Requiere membresía activa y mensaje visible.
-- Respuesta `200` con el resumen de reacciones del mensaje.
+- Respuesta `200` con el resumen de reacciones del mensaje (array de `ReactionSummary`).
+- Errores:
+  - `403 forbidden`: no tiene membresía activa o el mensaje no admite reacciones.
+  - `404 not_found`: mensaje no existe o no es visible.
+  - `422 validation_error`: emoji no permitido.
 
 ### 8.6 `DELETE /api/messages/{id}/reaction`
 
 Quita la reacción propia (borrado lógico). Respuesta `204`.
+- Errores:
+  - `403 forbidden`: no tiene membresía activa.
+  - `404 not_found`: mensaje no existe o no es visible.
+
+### 3.4.1 `ReactionSummary`
+
+```json
+{
+  "emoji": "👍",
+  "count": 3,
+  "reacted_by_me": true
+}
+```
+
+| Campo | Tipo | Descripción |
+|---|---|---|
+| `emoji` | string | Emoji de la reacción (uno de los 7 permitidos). |
+| `count` | integer | Número total de usuarios que reaccionaron con este emoji. |
+| `reacted_by_me` | boolean | `true` si el actor autenticado reaccionó con este emoji. |
+
+El array de `ReactionSummary` se devuelve ordenado por `creado_en` ascendente (la primera reacción vigente aparece primero) y luego por emoji.
 
 ### 8.7 `POST /api/conversations/{id}/polls`
 

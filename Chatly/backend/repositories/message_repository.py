@@ -811,53 +811,6 @@ class MessageRepository:
                 {"message_id": message, "actor_id": actor},
             )
 
-    # Alias habituales para que los dobles de prueba y los consumidores
-    # internos puedan usar el nombre que esperen sin duplicar la lógica.
-    async def update_message(self, actor_id: str, message_id: str, content: str) -> Message:
-        return await self.edit_message(actor_id, message_id, content)
-
-    async def remove_message(self, actor_id: str, message_id: str) -> None:
-        return await self.delete_message(actor_id, message_id)
-
-    async def soft_delete_message(self, actor_id: str, message_id: str) -> None:
-        return await self.delete_message(actor_id, message_id)
-
-    async def react(
-        self, actor_id: str, message_id: str, emoji: str
-    ) -> list[ReactionSummary]:
-        return await self.set_reaction(actor_id, message_id, emoji)
-
-    async def add_reaction(
-        self, actor_id: str, message_id: str, emoji: str
-    ) -> list[ReactionSummary]:
-        return await self.set_reaction(actor_id, message_id, emoji)
-
-    async def change_reaction(
-        self, actor_id: str, message_id: str, emoji: str
-    ) -> list[ReactionSummary]:
-        return await self.set_reaction(actor_id, message_id, emoji)
-
-    async def create_reaction(
-        self, actor_id: str, message_id: str, emoji: str
-    ) -> list[ReactionSummary]:
-        return await self.set_reaction(actor_id, message_id, emoji)
-
-    async def update_reaction(
-        self, actor_id: str, message_id: str, emoji: str
-    ) -> list[ReactionSummary]:
-        return await self.set_reaction(actor_id, message_id, emoji)
-
-    async def put_reaction(
-        self, actor_id: str, message_id: str, emoji: str
-    ) -> list[ReactionSummary]:
-        return await self.set_reaction(actor_id, message_id, emoji)
-
-    async def unreact(self, actor_id: str, message_id: str) -> None:
-        return await self.remove_reaction(actor_id, message_id)
-
-    async def delete_reaction(self, actor_id: str, message_id: str) -> None:
-        return await self.remove_reaction(actor_id, message_id)
-
     async def _load_message_state(self, session, message_id: UUID, *, allow_deleted: bool = False):
         """Carga el estado mínimo del mensaje o lanza 404 si no es visible."""
         row = (

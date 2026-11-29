@@ -161,17 +161,10 @@ class EditMessageBody(BaseModel):
     content: str = Field(min_length=1)
 
 
-# Alias de compatibilidad con el nombre habitual en los contratos.
-UpdateMessageBody = EditMessageBody
-
-
 class ReactionBody(BaseModel):
     """Cuerpo de `PUT /api/messages/{id}/reaction` (§8.5, Q12)."""
 
     emoji: Literal["👍", "❤️", "😂", "😮", "😢", "🙏", "✅"]
-
-
-SetReactionBody = ReactionBody
 
 
 class DirectMessageBody(BaseModel):
