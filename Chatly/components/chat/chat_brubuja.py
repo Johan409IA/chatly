@@ -669,3 +669,4 @@ def index() -> rx.Component:
 app = rx.App()
 app.add_page(index, title="Chat en Python")
 
+#interface de chat brubuja
