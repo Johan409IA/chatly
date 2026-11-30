@@ -3,7 +3,7 @@
 import asyncio
 import json
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 from urllib.parse import quote
@@ -13,6 +13,9 @@ import reflex as rx
 from Chatly.state.api_client import fetch_script, parse_response
 
 _MAX_MESSAGE_LENGTH = 4000
+_DELETED_MESSAGE_PREVIEW = "Se eliminó un mensaje"
+REACTION_EMOJIS = ("👍", "❤️", "😂", "😮", "😢", "🙏", "✅")
+_REACTION_EMOJI_SET = set(REACTION_EMOJIS)
 
 
 @dataclass(frozen=True)
@@ -30,6 +33,15 @@ class ConversationItem:
 
 
 @dataclass(frozen=True)
+class ReactionItem:
+    """Resumen de una reacción de mensaje según el contrato de la API."""
+
+    emoji: str
+    count: int
+    reacted_by_me: bool
+
+
+@dataclass(frozen=True)
 class MessageItem:
     """Campos del mensaje necesarios para mostrar el historial."""
 
@@ -42,6 +54,10 @@ class MessageItem:
     deleted: bool
     reply_alias: str = ""
     reply_preview: str = ""
+    reply_to_id: str = ""
+    reply_deleted: bool = False
+    edited: bool = False
+    reactions: list[ReactionItem] = field(default_factory=list)
     # ✓✓ (§3.4, Q101): True cuando el backend confirma que todos los
     # integrantes elegibles ya leyeron; solo aplica a mensajes propios.
     read: bool = False
@@ -89,6 +105,16 @@ class ConversationState(rx.State):
     reply_to_id: str = ""
     reply_to_alias: str = ""
     reply_to_preview: str = ""
+    message_menu_id: str = ""
+    reaction_picker_id: str = ""
+    edit_modal_open: bool = False
+    editing_message_id: str = ""
+    edit_draft: str = ""
+    is_saving_edit: bool = False
+    deleting_message_id: str = ""
+    pending_reaction_id: str = ""
+    pending_reaction_emoji: str = ""
+    message_action_error: str = ""
     # Envío optimista: el texto se muestra con reloj mientras el servidor
     # responde; al confirmar se recarga el historial y aparece con ✓.
     pending_message: str = ""
@@ -148,6 +174,10 @@ class ConversationState(rx.State):
             and len(self.message_draft) <= _MAX_MESSAGE_LENGTH
             and not self.is_sending
         )
+
+    @rx.var
+    def is_reacting(self) -> bool:
+        return self.pending_reaction_id != ""
 
     @rx.var
     def draft_length(self) -> int:
@@ -282,6 +312,7 @@ class ConversationState(rx.State):
         self.cursor_created_at = ""
         self.cursor_id = ""
         self.cancel_reply()
+        self._clear_message_interactions()
         self.pending_message = ""
         self.selected_recipient_id = ""
         self.selected_recipient_alias = ""
@@ -401,15 +432,17 @@ class ConversationState(rx.State):
             else:
                 display_content = str(content or "")
             reply = item.get("reply_to")
+            reply_to_id = ""
             reply_alias = ""
             reply_preview = ""
             if isinstance(reply, dict):
+                reply_to_id = str(reply.get("id") or "")
                 reply_alias = str(reply.get("author_alias") or "")
-                raw_preview = str(reply.get("preview") or "")
-                if item.get("deleted"):
-                    reply_preview = "Se eliminó un mensaje"
-                else:
-                    reply_preview = raw_preview
+                reply_preview = str(reply.get("preview") or "")
+            raw_reactions = item.get("reactions", [])
+            reactions = ConversationState._parse_reactions(raw_reactions)
+            if reactions is None:
+                return None, "", ""
             read_info = item.get("read")
             read = bool(isinstance(read_info, dict) and read_info.get("all_read"))
             parsed.append(
@@ -423,6 +456,10 @@ class ConversationState(rx.State):
                     deleted=bool(item.get("deleted")),
                     reply_alias=reply_alias,
                     reply_preview=reply_preview,
+                    reply_to_id=reply_to_id,
+                    reply_deleted=reply_preview == _DELETED_MESSAGE_PREVIEW,
+                    edited=bool(item.get("edited_at")),
+                    reactions=reactions,
                     read=read,
                 )
             )
@@ -431,9 +468,294 @@ class ConversationState(rx.State):
             return parsed, str(cursor.get("created_at") or ""), str(cursor["id"])
         return parsed, "", ""
 
+    @staticmethod
+    def _parse_reactions(value: Any) -> list[ReactionItem] | None:
+        """Valida los resúmenes de reacciones recibidos de la API."""
+        if not isinstance(value, list):
+            return None
+        reactions: list[ReactionItem] = []
+        for item in value:
+            if not isinstance(item, dict):
+                return None
+            emoji = item.get("emoji")
+            count = item.get("count")
+            reacted_by_me = item.get("reacted_by_me")
+            if (
+                not isinstance(emoji, str)
+                or emoji not in _REACTION_EMOJI_SET
+                or not isinstance(count, int)
+                or isinstance(count, bool)
+                or count < 1
+                or not isinstance(reacted_by_me, bool)
+            ):
+                return None
+            reactions.append(ReactionItem(emoji=emoji, count=count, reacted_by_me=reacted_by_me))
+        return reactions
+
+    @rx.event
+    def toggle_message_menu(self, message_id: str) -> None:
+        self.reaction_picker_id = ""
+        self.message_menu_id = "" if self.message_menu_id == message_id else message_id
+
+    @rx.event
+    def toggle_reaction_picker(self, message_id: str) -> None:
+        self.message_menu_id = ""
+        self.reaction_picker_id = "" if self.reaction_picker_id == message_id else message_id
+
+    @rx.event
+    def close_message_overlays(self) -> None:
+        self.message_menu_id = ""
+        self.reaction_picker_id = ""
+
+    @rx.event
+    def start_edit_message(self, message_id: str) -> None:
+        message = next((item for item in self.messages if item.id == message_id), None)
+        if message is None or message.deleted or message.message_type != "text":
+            return
+        self.close_message_overlays()
+        self.message_action_error = ""
+        self.editing_message_id = message_id
+        self.edit_draft = message.content
+        self.edit_modal_open = True
+
+    @rx.event
+    def cancel_edit_message(self) -> None:
+        if self.is_saving_edit:
+            return
+        self._close_edit_modal()
+
+    @rx.event
+    def handle_edit_dialog_change(self, is_open: bool) -> None:
+        if not is_open:
+            self.cancel_edit_message()
+
+    @rx.event
+    def set_edit_draft(self, value: str) -> None:
+        self.edit_draft = value
+
+    @rx.event
+    def clear_message_action_error(self) -> None:
+        self.message_action_error = ""
+
+    @rx.event
+    def save_edited_message(self) -> rx.event.EventSpec | list:
+        content = self.edit_draft.strip()
+        if not content:
+            self.message_action_error = "Escribe un mensaje antes de guardar los cambios."
+            return []
+        if len(content) > _MAX_MESSAGE_LENGTH:
+            self.message_action_error = "El mensaje no puede superar los 4.000 caracteres."
+            return []
+        message = next(
+            (item for item in self.messages if item.id == self.editing_message_id),
+            None,
+        )
+        if message is None or message.deleted:
+            self.message_action_error = "El mensaje ya no está disponible."
+            self._close_edit_modal()
+            return []
+        if content == message.content:
+            self._close_edit_modal()
+            return []
+
+        self.is_saving_edit = True
+        self.message_action_error = ""
+        return rx.call_script(
+            fetch_script(
+                f"/api/messages/{quote(self.editing_message_id, safe='')}",
+                method="PATCH",
+                payload={"content": content},
+                request_id=self.editing_message_id,
+            ),
+            callback=ConversationState.handle_edit_result,
+        )
+
+    @rx.event
+    def handle_edit_result(self, result: Any) -> list[rx.event.EventSpec] | rx.event.EventSpec:
+        status, body, request_id = parse_response(result)
+        if request_id != self.editing_message_id:
+            return []
+        self.is_saving_edit = False
+        if status != 200:
+            self.message_action_error = self._error_message(body, status)
+            if status == 401:
+                return rx.redirect("/login")
+            return []
+        content = body.get("content")
+        if not isinstance(content, str) or not isinstance(body.get("edited_at"), str):
+            self.message_action_error = "El servidor devolvió un mensaje editado no válido."
+            return []
+        if not any(message.id == request_id and not message.deleted for message in self.messages):
+            self._close_edit_modal()
+            return []
+        self.messages = [
+            replace(message, content=content, edited=True) if message.id == request_id else message
+            for message in self.messages
+        ]
+        self._close_edit_modal()
+        return []
+
+    @rx.event
+    def delete_message(self, message_id: str) -> rx.event.EventSpec | list:
+        message = next((item for item in self.messages if item.id == message_id), None)
+        if message is None or message.deleted or self.deleting_message_id:
+            return []
+        self.close_message_overlays()
+        self.message_action_error = ""
+        self.deleting_message_id = message_id
+        return rx.call_script(
+            fetch_script(
+                f"/api/messages/{quote(message_id, safe='')}",
+                method="DELETE",
+                request_id=message_id,
+            ),
+            callback=ConversationState.handle_delete_result,
+        )
+
+    @rx.event
+    def handle_delete_result(self, result: Any) -> list[rx.event.EventSpec] | rx.event.EventSpec:
+        status, body, request_id = parse_response(result)
+        if request_id != self.deleting_message_id:
+            return []
+        self.deleting_message_id = ""
+        if status != 204:
+            self.message_action_error = self._error_message(body, status)
+            if status == 401:
+                return rx.redirect("/login")
+            return []
+        self.messages = self._mark_message_deleted(self.messages, request_id)
+        return []
+
+    @staticmethod
+    def _mark_message_deleted(messages: list[MessageItem], message_id: str) -> list[MessageItem]:
+        """Actualiza el mensaje y las citas visibles tras confirmar el borrado."""
+        updated: list[MessageItem] = []
+        for message in messages:
+            if message.id == message_id:
+                updated.append(
+                    replace(
+                        message,
+                        content=_DELETED_MESSAGE_PREVIEW,
+                        deleted=True,
+                        reactions=[],
+                    )
+                )
+            elif message.reply_to_id == message_id:
+                updated.append(
+                    replace(
+                        message,
+                        reply_preview=_DELETED_MESSAGE_PREVIEW,
+                        reply_deleted=True,
+                    )
+                )
+            else:
+                updated.append(message)
+        return updated
+
+    @rx.event
+    def toggle_message_reaction(self, message_id: str, emoji: str) -> rx.event.EventSpec | list:
+        if emoji not in _REACTION_EMOJI_SET or self.pending_reaction_id:
+            return []
+        message = next((item for item in self.messages if item.id == message_id), None)
+        if message is None or message.deleted or message.message_type != "text":
+            return []
+        current = next(
+            (
+                reaction
+                for reaction in message.reactions or []
+                if reaction.emoji == emoji and reaction.reacted_by_me
+            ),
+            None,
+        )
+        method = "DELETE" if current else "PUT"
+        self.close_message_overlays()
+        self.message_action_error = ""
+        self.pending_reaction_id = message_id
+        self.pending_reaction_emoji = emoji
+        return rx.call_script(
+            fetch_script(
+                f"/api/messages/{quote(message_id, safe='')}/reaction",
+                method=method,
+                payload={"emoji": emoji} if method == "PUT" else None,
+                request_id=f"{message_id}|{emoji}",
+            ),
+            callback=ConversationState.handle_reaction_result,
+        )
+
+    @rx.event
+    def handle_reaction_result(self, result: Any) -> list[rx.event.EventSpec] | rx.event.EventSpec:
+        status, body, request_id = parse_response(result)
+        message_id, separator, emoji = request_id.partition("|")
+        if (
+            not separator
+            or message_id != self.pending_reaction_id
+            or emoji != self.pending_reaction_emoji
+        ):
+            return []
+        self.pending_reaction_id = ""
+        self.pending_reaction_emoji = ""
+        if status == 401:
+            self.message_action_error = self._error_message(body, status)
+            return rx.redirect("/login")
+        if status not in (200, 204):
+            self.message_action_error = self._error_message(body, status)
+            return []
+        current_message = next(
+            (message for message in self.messages if message.id == message_id),
+            None,
+        )
+        if current_message is None or current_message.deleted:
+            return []
+        if status == 204:
+            self.messages = [
+                replace(
+                    message,
+                    reactions=self._remove_own_reaction(message.reactions or [], emoji),
+                )
+                if message.id == message_id
+                else message
+                for message in self.messages
+            ]
+            return []
+        reactions = self._parse_reactions(body)
+        if reactions is None:
+            self.message_action_error = "El servidor devolvió reacciones no válidas."
+            return []
+        self.messages = [
+            replace(message, reactions=reactions) if message.id == message_id else message
+            for message in self.messages
+        ]
+        return []
+
+    @staticmethod
+    def _remove_own_reaction(reactions: list[ReactionItem], emoji: str) -> list[ReactionItem]:
+        """Quita la reacción propia confirmada y conserva los contadores ajenos."""
+        updated: list[ReactionItem] = []
+        for reaction in reactions:
+            if reaction.emoji != emoji:
+                updated.append(reaction)
+            elif reaction.count > 1:
+                updated.append(replace(reaction, count=reaction.count - 1, reacted_by_me=False))
+        return updated
+
+    def _close_edit_modal(self) -> None:
+        self.edit_modal_open = False
+        self.editing_message_id = ""
+        self.edit_draft = ""
+
+    def _clear_message_interactions(self) -> None:
+        self.close_message_overlays()
+        self._close_edit_modal()
+        self.is_saving_edit = False
+        self.deleting_message_id = ""
+        self.pending_reaction_id = ""
+        self.pending_reaction_emoji = ""
+        self.message_action_error = ""
+
     @rx.event
     def start_reply(self, message_id: str, alias: str, content: str) -> None:
         """Fija la respuesta en curso (Q75) para el chip del compositor."""
+        self.close_message_overlays()
         self.reply_to_id = message_id
         self.reply_to_alias = alias
         preview = " ".join(content.split())
@@ -591,6 +913,7 @@ class ConversationState(rx.State):
         self.cursor_created_at = ""
         self.cursor_id = ""
         self.cancel_reply()
+        self._clear_message_interactions()
         self.pending_message = ""
         return [
             *pings,
@@ -852,6 +1175,7 @@ class ConversationState(rx.State):
         self.cursor_created_at = ""
         self.cursor_id = ""
         self.cancel_reply()
+        self._clear_message_interactions()
         self.pending_message = ""
         self.is_loading_messages = True
         path = f"/api/conversations/{quote(conversation.id, safe='')}/messages?limit=50"
