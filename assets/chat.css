@@ -810,6 +810,185 @@ body:has(.chatly-chat) {
   font-size: 10px;
 }
 
+/* ------------------------------------------- edición, borrado y reacciones */
+
+.chatly-chat__message-edited {
+  color: #93a1bd;
+  font-size: 9px;
+  font-style: italic;
+}
+
+.chatly-chat__message-bubble--own .chatly-chat__message-edited {
+  color: rgba(226, 238, 255, 0.66);
+}
+
+/* Borrado lógico (Q85): el contenido nunca se muestra, solo el marcador. */
+.chatly-chat__message-bubble--deleted {
+  border-style: dashed;
+  background: rgba(24, 35, 58, 0.5);
+  color: #93a1bd;
+  font-style: italic;
+}
+
+/* Resaltado breve de las burbujas que llegaron sin el usuario al final. */
+.chatly-chat__message-row--fresh .chatly-chat__message-bubble {
+  animation: chatly-chat-fresh 2.4s ease-out;
+}
+
+@keyframes chatly-chat-fresh {
+  0% {
+    box-shadow: 0 0 0 0 rgba(61, 139, 255, 0);
+  }
+
+  25% {
+    box-shadow: 0 0 0 3px rgba(61, 139, 255, 0.38);
+  }
+
+  100% {
+    box-shadow:
+      0 10px 26px rgba(2, 8, 22, 0.3),
+      inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  }
+}
+
+/* Chips de reacciones (§3.4.1): emoji + count; el propio se destaca con el
+   acento y un anillo para que la selección sea inconfundible. */
+.chatly-chat__reaction-chip {
+  display: inline-flex;
+  min-height: 26px;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border: 1px solid var(--chatly-chat-line-strong);
+  border-radius: 999px;
+  background: rgba(9, 15, 28, 0.55);
+  color: var(--chatly-chat-ink);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    background 140ms ease,
+    transform 100ms ease;
+}
+
+.chatly-chat__reaction-chip:hover {
+  border-color: rgba(96, 158, 255, 0.5);
+  background: var(--chatly-chat-accent-soft);
+}
+
+.chatly-chat__reaction-chip:active {
+  transform: scale(0.95);
+}
+
+.chatly-chat__reaction-chip--mine {
+  border-color: rgba(122, 178, 255, 0.65);
+  background: var(--chatly-chat-accent-gradient);
+  box-shadow: 0 0 0 3px rgba(61, 139, 255, 0.22);
+  color: white;
+}
+
+.chatly-chat__reaction-count {
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+/* Picker en línea con los siete emojis de V1 (Q12); ocupa el lugar de la
+   fila de acciones para no pelear con el scroll del historial. */
+.chatly-chat__reaction-picker {
+  flex: 0 0 auto;
+  padding: 4px 6px;
+  border: 1px solid var(--chatly-chat-line-strong);
+  border-radius: 999px;
+  background: rgba(12, 20, 36, 0.94);
+  box-shadow: 0 14px 34px rgba(2, 8, 22, 0.4);
+  backdrop-filter: blur(10px);
+}
+
+.chatly-chat__reaction-option {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--chatly-chat-ink);
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background 140ms ease,
+    transform 100ms ease;
+}
+
+.chatly-chat__reaction-option:hover {
+  background: var(--chatly-chat-accent-soft);
+  transform: scale(1.12);
+}
+
+.chatly-chat__reaction-option:active {
+  transform: scale(0.95);
+}
+
+.chatly-chat__reaction-option--close {
+  color: #8fa0bd;
+}
+
+/* Confirmación del borrado lógico, en el lugar de las acciones. */
+.chatly-chat__delete-confirm {
+  flex: 0 0 auto;
+  padding: 6px 8px;
+  border: 1px solid rgba(255, 107, 115, 0.32);
+  border-radius: 12px;
+  background: rgba(12, 20, 36, 0.94);
+  box-shadow: 0 14px 34px rgba(2, 8, 22, 0.4);
+}
+
+.chatly-chat__delete-label {
+  color: #e7edfb;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.chatly-chat__delete-accept {
+  border-radius: 9px;
+  background: linear-gradient(180deg, #ff6b73, #e5484d);
+  box-shadow: 0 6px 16px rgba(229, 72, 77, 0.32);
+  color: white;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: filter 140ms ease, transform 100ms ease;
+}
+
+.chatly-chat__delete-accept:hover {
+  filter: brightness(1.08);
+}
+
+.chatly-chat__delete-accept:active {
+  transform: scale(0.96);
+}
+
+.chatly-chat__delete-cancel {
+  border-radius: 9px;
+  color: #9aa8c4;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.chatly-chat__delete-cancel:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: #e6edff;
+}
+
+/* En pantallas táctiles no hay hover: las acciones siempre visibles. */
+@media (hover: none) {
+  .chatly-chat__message-action {
+    opacity: 1;
+  }
+}
+
 .chatly-chat__load-older {
   display: inline-flex;
   align-items: center;
@@ -833,6 +1012,54 @@ body:has(.chatly-chat) {
 .chatly-chat__load-older:disabled {
   cursor: wait;
   opacity: 0.6;
+}
+
+/* Contenedor del historial: aloja la píldora de mensajes nuevos flotante. */
+.chatly-chat__messages-wrap {
+  display: flex;
+  position: relative;
+  flex: 1;
+  flex-direction: column;
+  width: 100%;
+  min-height: 0;
+}
+
+/* Notificación visual interna de mensajes nuevos (sin push ni sonido). */
+.chatly-chat__new-pill-wrap {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  z-index: 6;
+  transform: translateX(-50%);
+}
+
+.chatly-chat__new-pill {
+  display: inline-flex;
+  min-height: 38px;
+  align-items: center;
+  gap: 7px;
+  padding: 0 16px;
+  border: 1px solid rgba(122, 178, 255, 0.45);
+  border-radius: 999px;
+  background: var(--chatly-chat-accent-gradient);
+  box-shadow:
+    0 12px 28px rgba(31, 107, 235, 0.4),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  color: white;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    filter 140ms ease,
+    transform 100ms ease;
+}
+
+.chatly-chat__new-pill:hover {
+  filter: brightness(1.08);
+}
+
+.chatly-chat__new-pill:active {
+  transform: scale(0.96);
 }
 
 /* ------------------------------------------------------------------ compositor */
@@ -1128,7 +1355,11 @@ body:has(.chatly-chat) {
   .chatly-chat__message-action,
   .chatly-chat__send,
   .chatly-chat__refresh,
-  .chatly-chat__nav-item {
+  .chatly-chat__nav-item,
+  .chatly-chat__reaction-chip,
+  .chatly-chat__reaction-option,
+  .chatly-chat__delete-accept,
+  .chatly-chat__new-pill {
     transition: none;
   }
 
@@ -1136,8 +1367,17 @@ body:has(.chatly-chat) {
   .chatly-chat__conversation:active,
   .chatly-chat__send:active,
   .chatly-chat__refresh:active,
-  .chatly-chat__nav-item:active {
+  .chatly-chat__nav-item:active,
+  .chatly-chat__reaction-chip:active,
+  .chatly-chat__reaction-option:hover,
+  .chatly-chat__reaction-option:active,
+  .chatly-chat__delete-accept:active,
+  .chatly-chat__new-pill:active {
     transform: none;
+  }
+
+  .chatly-chat__message-row--fresh .chatly-chat__message-bubble {
+    animation: none;
   }
 
   .chatly-chat__net-node {
