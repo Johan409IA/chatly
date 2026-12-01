@@ -2,6 +2,7 @@
 
 import reflex as rx
 
+from Chatly.components.polls.poll_card import poll_card, poll_composer
 from Chatly.components.realtime_bridge import realtime_bridge
 from Chatly.state.conversation_state import (
     _REACTION_EMOJIS,
@@ -677,7 +678,11 @@ def _message(message: MessageItem) -> rx.Component:
                         class_name="chatly-chat__message-author",
                     ),
                 ),
-                rx.text(message.content, class_name="chatly-chat__message-content"),
+                rx.cond(
+                    (message.message_type == "poll") & ~message.deleted,
+                    poll_card(message),
+                    rx.text(message.content, class_name="chatly-chat__message-content"),
+                ),
                 rx.hstack(
                     rx.cond(
                         message.edited & ~message.deleted,
@@ -1025,9 +1030,26 @@ def _active_conversation() -> rx.Component:
             class_name="chatly-chat__messages-wrap",
         ),
         rx.form(
+            poll_composer(),
             _reply_chip(),
             _edit_chip(),
             rx.hstack(
+                rx.cond(
+                    (ConversationState.selected_conversation_id != "")
+                    & (ConversationState.editing_message_id == ""),
+                    rx.tooltip(
+                        rx.button(
+                            rx.icon("bar_chart_2", size=18),
+                            on_click=ConversationState.open_poll_composer,
+                            class_name="chatly-poll__trigger",
+                            variant="ghost",
+                            type="button",
+                            aria_label="Crear encuesta",
+                        ),
+                        content="Crear encuesta",
+                    ),
+                    rx.fragment(),
+                ),
                 rx.text_area(
                     value=ConversationState.message_draft,
                     on_change=ConversationState.set_message_draft,

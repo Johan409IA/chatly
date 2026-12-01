@@ -325,14 +325,16 @@ def upgrade() -> None:
              where c.id = new.conversacion_id;
 
             if v_admin is not null then
-                {_publicar(
-                    "join_request.created",
-                    "v_admin",
-                    "jsonb_build_object("
-                    "'request_id', new.id, "
-                    "'conversation_id', new.conversacion_id, "
-                    "'sent_at', new.creada_en)",
-                )}
+                {
+            _publicar(
+                "join_request.created",
+                "v_admin",
+                "jsonb_build_object("
+                "'request_id', new.id, "
+                "'conversation_id', new.conversacion_id, "
+                "'sent_at', new.creada_en)",
+            )
+        }
             end if;
 
             return new;
@@ -365,7 +367,8 @@ def upgrade() -> None:
 
             v_estado := new.estado;
 
-            {_publicar(
+            {
+            _publicar(
                 "join_request.resolved",
                 "new.solicitante_id",
                 "jsonb_build_object("
@@ -374,7 +377,8 @@ def upgrade() -> None:
                 "'status', v_estado, "
                 "'reason_code', new.motivo_resolucion, "
                 "'sent_at', coalesce(new.resuelta_en, now()))",
-            )}
+            )
+        }
 
             return new;
         end;
@@ -398,13 +402,13 @@ def upgrade() -> None:
         as $$
         begin
             if old.es_descubrible and not new.es_descubrible then
-                {_publicar(
-                    "discover.group_unpublished",
-                    "null",
-                    "jsonb_build_object("
-                    "'conversation_id', new.id, "
-                    "'sent_at', now())",
-                )}
+                {
+            _publicar(
+                "discover.group_unpublished",
+                "null",
+                "jsonb_build_object('conversation_id', new.id, 'sent_at', now())",
+            )
+        }
             end if;
 
             return new;
@@ -429,13 +433,13 @@ def upgrade() -> None:
         as $$
         begin
             if old.visibilidad_publica and not new.visibilidad_publica then
-                {_publicar(
-                    "discover.person_hidden",
-                    "null",
-                    "jsonb_build_object("
-                    "'user_id', new.id, "
-                    "'sent_at', now())",
-                )}
+                {
+            _publicar(
+                "discover.person_hidden",
+                "null",
+                "jsonb_build_object('user_id', new.id, 'sent_at', now())",
+            )
+        }
             end if;
 
             return new;
@@ -464,14 +468,16 @@ def upgrade() -> None:
                and new.estado = 'removed'
                and new.retirado_por is not null
                and new.retirado_por <> new.usuario_id then
-                {_publicar(
-                    "conversation.access_revoked",
-                    "new.usuario_id",
-                    "jsonb_build_object("
-                    "'conversation_id', new.conversacion_id, "
-                    "'reason', 'removed', "
-                    "'sent_at', new.salido_en)",
-                )}
+                {
+            _publicar(
+                "conversation.access_revoked",
+                "new.usuario_id",
+                "jsonb_build_object("
+                "'conversation_id', new.conversacion_id, "
+                "'reason', 'removed', "
+                "'sent_at', new.salido_en)",
+            )
+        }
             end if;
 
             return new;
@@ -489,9 +495,7 @@ def upgrade() -> None:
     )
 
     # 6) Privilegios mínimos (authorization-matrix §3.7).
-    op.execute(
-        "revoke all on function app.publish_social_event(text, uuid, jsonb) from public"
-    )
+    op.execute("revoke all on function app.publish_social_event(text, uuid, jsonb) from public")
     op.execute(
         "grant execute on function app.publish_social_event(text, uuid, jsonb) to chatly_app"
     )

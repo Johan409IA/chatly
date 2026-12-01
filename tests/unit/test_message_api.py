@@ -685,9 +685,7 @@ def test_reaccionar_sin_sesion_responde_401(cliente: TestClient) -> None:
 
 
 def test_quitar_reaccion_responde_204(cliente: TestClient) -> None:
-    response = cliente.delete(
-        f"/api/messages/{_MENSAJE_ID}/reaction", headers=_HEADERS
-    )
+    response = cliente.delete(f"/api/messages/{_MENSAJE_ID}/reaction", headers=_HEADERS)
 
     assert response.status_code == 204
     assert cliente.fake.last_unreact == (  # type: ignore[attr-defined]
@@ -707,13 +705,7 @@ def test_historial_incluye_reacciones(cliente: TestClient) -> None:
 
     async def con_reacciones(*args, **kwargs):
         return MessageList(
-            items=[
-                _mensaje(
-                    reactions=[
-                        ReactionSummary(emoji="❤️", count=2, reacted_by_me=False)
-                    ]
-                )
-            ],
+            items=[_mensaje(reactions=[ReactionSummary(emoji="❤️", count=2, reacted_by_me=False)])],
             next_cursor=None,
         )
 

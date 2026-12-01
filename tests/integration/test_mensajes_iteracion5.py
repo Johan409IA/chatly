@@ -152,16 +152,14 @@ async def entorno_mensajes(db_available):
                 f"('{mensaje_a}', '{mensaje_b}', '{mensaje_eliminado}')",
                 "delete from public.mensajes where id in "
                 f"('{mensaje_a}', '{mensaje_b}', '{mensaje_eliminado}')",
-                "delete from public.miembros_conversacion where conversacion_id = "
-                f"'{grupo}'",
-                "delete from public.conversaciones where id = " f"'{grupo}'",
+                f"delete from public.miembros_conversacion where conversacion_id = '{grupo}'",
+                f"delete from public.conversaciones where id = '{grupo}'",
             ]
             + (
                 [
                     "delete from public.miembros_conversacion where conversacion_id = "
                     f"'{conversacion_directa}'",
-                    "delete from public.conversaciones where id = "
-                    f"'{conversacion_directa}'",
+                    f"delete from public.conversaciones where id = '{conversacion_directa}'",
                 ]
                 if conversacion_creada
                 else []
@@ -383,9 +381,7 @@ async def test_upsert_reaccion_cambiar_emoji_deja_una_fila_vigente(
         # El upsert actualiza la fila existente en lugar de crear una nueva
         filas_totales = (
             await session.execute(
-                text(
-                    "select count(*) from public.reacciones_mensaje where mensaje_id = :msg_id"
-                ),
+                text("select count(*) from public.reacciones_mensaje where mensaje_id = :msg_id"),
                 {"msg_id": msg_id},
             )
         ).scalar()

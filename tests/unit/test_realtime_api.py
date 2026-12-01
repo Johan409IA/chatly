@@ -110,9 +110,7 @@ class _FakeConversations:
         self.summary: ConversationSummary | None = _resumen()
         self.names: list[str] = ["Keller Ríos"]
 
-    async def get_summary(
-        self, actor_id: str, conversation_id: str
-    ) -> ConversationSummary | None:
+    async def get_summary(self, actor_id: str, conversation_id: str) -> ConversationSummary | None:
         return self.summary
 
     async def member_display_names(
