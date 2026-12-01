@@ -355,21 +355,21 @@ Se conserva el calendario base y la fecha de entrega. La funcionalidad social se
 
 ### Tareas
 
-- [ ] Crear `versiones_mensaje` y almacenar la versión anterior antes de cada edición.
-- [ ] Implementar edición de mensajes propios sin límite de tiempo mientras el usuario sea miembro activo.
-- [ ] Mostrar etiqueta «editado» y conservar solo la versión vigente en la vista del chat.
-- [ ] Implementar eliminación lógica para todos, mostrando «Se eliminó un mensaje».
-- [ ] Asegurar que la consulta normal no exponga el contenido eliminado.
-- [ ] Mantener respuestas existentes cuando se elimina el mensaje original; mostrar marcador en la referencia.
-- [ ] Crear `reacciones_mensaje` con los siete emojis acordados.
-- [ ] Implementar una reacción activa por usuario/mensaje; cambiar actualiza y eliminar marca borrado lógico.
-- [ ] Definir `last_read_message_id` por participante y periodo de membresía.
-- [ ] Implementar contador de no leídos y confirmación ✓✓ según los integrantes elegibles al momento del envío.
-- [ ] Marcar leído cuando la conversación esté abierta y la pestaña visible.
-- [ ] Incluir mensajes de sistema en historial, no leídos y confirmaciones.
-- [ ] Ordenar la lista de conversaciones por actividad más reciente.
-- [ ] Implementar notificaciones visuales internas para mensajes nuevos, sin push ni sonido.
-- [ ] Crear pruebas de edición, eliminación, versiones, reacciones, lectura y usuarios que salen/entran.
+- [x] Crear `versiones_mensaje` y almacenar la versión anterior antes de cada edición. <!-- tipo system + 0004; PATCH §8.3 (PR #30) -->
+- [x] Implementar edición de mensajes propios sin límite de tiempo mientras el usuario sea miembro activo. <!-- §8.3, Q11/Q84; solo autor con membresía activa -->
+- [x] Mostrar etiqueta «editado» y conservar solo la versión vigente en la vista del chat. <!-- UI: etiqueta junto a la hora; el compositor reutiliza el modo edición -->
+- [x] Implementar eliminación lógica para todos, mostrando «Se eliminó un mensaje». <!-- §8.4 soft delete; UI con confirmación inline -->
+- [x] Asegurar que la consulta normal no exponga el contenido eliminado. <!-- content null en el DTO cuando deleted=true -->
+- [x] Mantener respuestas existentes cuando se elimina el mensaje original; mostrar marcador en la referencia. <!-- ReplyPreview devuelve «Se eliminó un mensaje» -->
+- [x] Crear `reacciones_mensaje` con los siete emojis acordados. <!-- 0004, CHECK de los 7 emojis -->
+- [x] Implementar una reacción activa por usuario/mensaje; cambiar actualiza y eliminar marca borrado lógico. <!-- upsert §8.5 + DELETE §8.6; índice único parcial -->
+- [x] Definir `last_read_message_id` por participante y periodo de membresía. <!-- 0015_lecturas_membresia; §7.10 -->
+- [x] Implementar contador de no leídos y confirmación ✓✓ según los integrantes elegibles al momento del envío. <!-- no_leidos en ConversationRepository; ReadStatus lateral en el historial -->
+- [x] Marcar leído cuando la conversación esté abierta y la pestaña visible. <!-- only_if_visible en el frontend (Q60) -->
+- [x] Incluir mensajes de sistema en historial, no leídos y confirmaciones. <!-- historial con texto por evento en español; cuentan para no leídos y ✓✓ -->
+- [x] Ordenar la lista de conversaciones por actividad más reciente. <!-- order by ultimo_mensaje_en desc -->
+- [x] Implementar notificaciones visuales internas para mensajes nuevos, sin push ni sonido. <!-- píldora «N mensajes nuevos» + resaltado breve de burbujas -->
+- [x] Crear pruebas de edición, eliminación, versiones, reacciones, lectura y usuarios que salen/entran. <!-- unit (test_message_api + test_conversation_state) e integración (test_mensajes_iteracion4/5); E2E de UI pendiente de ejecución -->
 
 ### Entregables
 

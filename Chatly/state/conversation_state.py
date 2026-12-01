@@ -3,7 +3,7 @@
 import asyncio
 import json
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 from urllib.parse import quote
@@ -13,6 +13,21 @@ import reflex as rx
 from Chatly.state.api_client import fetch_script, parse_response
 
 _MAX_MESSAGE_LENGTH = 4000
+
+# Los siete emojis de reacción de V1 (Q12); `❤️` incluye el selector de
+# variación (U+2764 U+FE0F): debe enviarse exactamente igual que el backend.
+_REACTION_EMOJIS = ("👍", "❤️", "😂", "😮", "😢", "🙏", "✅")
+
+# Textos de los mensajes de sistema en el historial (Q100); los eventos de
+# miembros solo traen ids en `datos_evento`, así que se muestran genéricos.
+_SYSTEM_EVENT_TEXTS = {
+    "conversation_created": "Se creó la conversación",
+    "name_changed": "Se cambió el nombre del grupo",
+    "member_added": "Se añadió un miembro al grupo",
+    "member_removed": "Un miembro fue retirado del grupo",
+    "member_left": "Un miembro dejó el grupo",
+    "admin_changed": "Hay un administrador nuevo en el grupo",
+}
 
 
 @dataclass(frozen=True)
@@ -27,6 +42,15 @@ class ConversationItem:
     last_message_at: str
     unread_count: int
     members_count: int
+
+
+@dataclass(frozen=True)
+class ReactionItem:
+    """Resumen de una reacción vigente sobre un mensaje (§3.4.1)."""
+
+    emoji: str
+    count: int
+    reacted_by_me: bool
 
 
 @dataclass(frozen=True)
@@ -45,6 +69,11 @@ class MessageItem:
     # ✓✓ (§3.4, Q101): True cuando el backend confirma que todos los
     # integrantes elegibles ya leyeron; solo aplica a mensajes propios.
     read: bool = False
+    # Edición (§8.3, Q33): el backend guarda la versión anterior en
+    # `versiones_mensaje`; aquí solo se muestra la vigente con «editado».
+    edited: bool = False
+    # Reacciones vigentes (§8.5): chips emoji + count bajo la burbuja.
+    reactions: list[ReactionItem] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -89,6 +118,16 @@ class ConversationState(rx.State):
     reply_to_id: str = ""
     reply_to_alias: str = ""
     reply_to_preview: str = ""
+    # Acciones sobre un mensaje (Iteración 5): edición inline en el
+    # compositor, confirmación de borrado y picker de reacciones; solo
+    # una activa a la vez sobre la burbuja.
+    editing_message_id: str = ""
+    deleting_message_id: str = ""
+    reacting_message_id: str = ""
+    # Notificación visual interna (roadmap Iteración 5, sin push ni sonido):
+    # mensajes que llegaron mientras el usuario no estaba al final.
+    new_message_ids: list[str] = []
+    new_messages_count: int = 0
     # Envío optimista: el texto se muestra con reloj mientras el servidor
     # responde; al confirmar se recarga el historial y aparece con ✓.
     pending_message: str = ""
@@ -283,6 +322,11 @@ class ConversationState(rx.State):
         self.cursor_id = ""
         self.cancel_reply()
         self.pending_message = ""
+        self.editing_message_id = ""
+        self.deleting_message_id = ""
+        self.reacting_message_id = ""
+        self.new_message_ids = []
+        self.new_messages_count = 0
         self.selected_recipient_id = ""
         self.selected_recipient_alias = ""
         self.selected_recipient_name = ""
@@ -367,6 +411,8 @@ class ConversationState(rx.State):
         # Un solo evento por callback: la lectura encadena el scroll
         # (handle_read_result); una lista aquí solo despacha el primero.
         self.force_scroll_next = True
+        self.new_message_ids = []
+        self.new_messages_count = 0
         return self.mark_conversation_read()
 
     @staticmethod
@@ -383,53 +429,95 @@ class ConversationState(rx.State):
         for item in items:
             if not isinstance(item, dict) or not item.get("id"):
                 return None, "", ""
-            author = item.get("author")
-            if author is not None and not isinstance(author, dict):
+            message = ConversationState._message_from_dto(item)
+            if message is None:
                 return None, "", ""
-            poll = item.get("poll")
-            content = item.get("content")
-            if item.get("deleted"):
-                display_content = "Se eliminó un mensaje"
-            elif item.get("type") == "system":
-                display_content = "Actualización de la conversación"
-            elif item.get("type") == "poll":
-                display_content = (
-                    str(poll.get("question") or "Encuesta compartida")
-                    if isinstance(poll, dict)
-                    else "Encuesta compartida"
-                )
-            else:
-                display_content = str(content or "")
-            reply = item.get("reply_to")
-            reply_alias = ""
-            reply_preview = ""
-            if isinstance(reply, dict):
-                reply_alias = str(reply.get("author_alias") or "")
-                raw_preview = str(reply.get("preview") or "")
-                if item.get("deleted"):
-                    reply_preview = "Se eliminó un mensaje"
-                else:
-                    reply_preview = raw_preview
-            read_info = item.get("read")
-            read = bool(isinstance(read_info, dict) and read_info.get("all_read"))
-            parsed.append(
-                MessageItem(
-                    id=str(item["id"]),
-                    author_id=str(author.get("id") or "") if author else "",
-                    author_alias=str(author.get("alias") or "") if author else "",
-                    content=display_content,
-                    created_at=ConversationState._format_time(str(item.get("created_at") or "")),
-                    message_type=str(item.get("type") or "text"),
-                    deleted=bool(item.get("deleted")),
-                    reply_alias=reply_alias,
-                    reply_preview=reply_preview,
-                    read=read,
-                )
-            )
+            parsed.append(message)
         cursor = body.get("next_cursor")
         if isinstance(cursor, dict) and cursor.get("id"):
             return parsed, str(cursor.get("created_at") or ""), str(cursor["id"])
         return parsed, "", ""
+
+    @staticmethod
+    def _message_from_dto(item: dict[str, Any]) -> MessageItem | None:
+        """Convierte un `Message` del contrato (§3.4) en item del historial."""
+        author = item.get("author")
+        if author is not None and not isinstance(author, dict):
+            return None
+        poll = item.get("poll")
+        content = item.get("content")
+        if item.get("deleted"):
+            display_content = "Se eliminó un mensaje"
+        elif item.get("type") == "system":
+            display_content = ConversationState._system_display_text(
+                str(item.get("system_event") or ""), item.get("system_data")
+            )
+        elif item.get("type") == "poll":
+            display_content = (
+                str(poll.get("question") or "Encuesta compartida")
+                if isinstance(poll, dict)
+                else "Encuesta compartida"
+            )
+        else:
+            display_content = str(content or "")
+        reply = item.get("reply_to")
+        reply_alias = ""
+        reply_preview = ""
+        if isinstance(reply, dict):
+            reply_alias = str(reply.get("author_alias") or "")
+            raw_preview = str(reply.get("preview") or "")
+            if item.get("deleted"):
+                reply_preview = "Se eliminó un mensaje"
+            else:
+                reply_preview = raw_preview
+        read_info = item.get("read")
+        read = bool(isinstance(read_info, dict) and read_info.get("all_read"))
+        return MessageItem(
+            id=str(item["id"]),
+            author_id=str(author.get("id") or "") if author else "",
+            author_alias=str(author.get("alias") or "") if author else "",
+            content=display_content,
+            created_at=ConversationState._format_time(str(item.get("created_at") or "")),
+            message_type=str(item.get("type") or "text"),
+            deleted=bool(item.get("deleted")),
+            reply_alias=reply_alias,
+            reply_preview=reply_preview,
+            read=read,
+            edited=bool(item.get("edited_at")),
+            reactions=ConversationState._reactions_from_dto(item.get("reactions")),
+        )
+
+    @staticmethod
+    def _system_display_text(event: str, data: object) -> str:
+        """Texto en español de un mensaje de sistema (Q100) con su contexto."""
+        data_map = data if isinstance(data, dict) else {}
+        if event == "conversation_created":
+            name = str(data_map.get("nombre") or "")
+            return f"Se creó el grupo «{name}»" if name else _SYSTEM_EVENT_TEXTS[event]
+        if event == "name_changed":
+            new_name = str(data_map.get("nombre_nuevo") or "")
+            return (
+                f"El grupo ahora se llama «{new_name}»" if new_name else _SYSTEM_EVENT_TEXTS[event]
+            )
+        return _SYSTEM_EVENT_TEXTS.get(event, "Actualización de la conversación")
+
+    @staticmethod
+    def _reactions_from_dto(raw: object) -> list[ReactionItem]:
+        """Chips de reacciones (§3.4.1); las entradas malas se ignoran."""
+        if not isinstance(raw, list):
+            return []
+        reactions: list[ReactionItem] = []
+        for entry in raw:
+            if not isinstance(entry, dict) or not entry.get("emoji"):
+                continue
+            reactions.append(
+                ReactionItem(
+                    emoji=str(entry["emoji"]),
+                    count=ConversationState._int_value(entry.get("count")) or 1,
+                    reacted_by_me=bool(entry.get("reacted_by_me")),
+                )
+            )
+        return reactions
 
     @rx.event
     def start_reply(self, message_id: str, alias: str, content: str) -> None:
@@ -438,6 +526,10 @@ class ConversationState(rx.State):
         self.reply_to_alias = alias
         preview = " ".join(content.split())
         self.reply_to_preview = preview[:80]
+        # Responder y editar comparten el compositor: no a la vez.
+        self.editing_message_id = ""
+        self.deleting_message_id = ""
+        self.reacting_message_id = ""
 
     @rx.event
     def cancel_reply(self) -> None:
@@ -446,9 +538,203 @@ class ConversationState(rx.State):
         self.reply_to_alias = ""
         self.reply_to_preview = ""
 
+    # ------------------------------------------------------------------
+    # Edición (§8.3): solo el autor, mientras sea miembro activo, sin
+    # límite de tiempo (Q11, Q84). Se reutiliza el compositor en modo
+    # edición con el chip «Editando mensaje».
+    # ------------------------------------------------------------------
+
+    @rx.event
+    def start_edit(self, message_id: str, content: str) -> None:
+        """Entra en modo edición precargando el texto en el compositor."""
+        self.editing_message_id = message_id
+        self.message_draft = content
+        self.reply_to_id = ""
+        self.reply_to_alias = ""
+        self.reply_to_preview = ""
+        self.deleting_message_id = ""
+        self.reacting_message_id = ""
+        self.messages_error = ""
+
+    @rx.event
+    def cancel_edit(self) -> None:
+        """Sale del modo edición sin guardar cambios."""
+        self.editing_message_id = ""
+        self.message_draft = ""
+
+    @rx.event
+    def submit_edit(self) -> rx.event.EventSpec | list:
+        """Guarda la edición (el backend archiva la versión anterior, Q33)."""
+        message_id = self.editing_message_id
+        if not message_id:
+            return []
+        content = self.message_draft.strip()
+        if not content:
+            self.messages_error = "El mensaje no puede quedar vacío."
+            return []
+        if len(content) > _MAX_MESSAGE_LENGTH:
+            self.messages_error = "El mensaje no puede superar los 4.000 caracteres."
+            return []
+        self.is_sending = True
+        self.messages_error = ""
+        return rx.call_script(
+            fetch_script(
+                f"/api/messages/{quote(message_id, safe='')}",
+                method="PATCH",
+                payload={"content": content},
+                request_id=message_id,
+            ),
+            callback=ConversationState.handle_edit_result,
+        )
+
+    @rx.event
+    def handle_edit_result(self, result: Any) -> list[rx.event.EventSpec] | rx.event.EventSpec:
+        status, body, request_id = parse_response(result)
+        self.is_sending = False
+        if request_id != self.editing_message_id:
+            return []
+        self.editing_message_id = ""
+        self.message_draft = ""
+        if status != 200:
+            error_body = body if isinstance(body, dict) else {}
+            self.messages_error = self._error_message(error_body, status)
+            if status == 401:
+                self.poll_generation += 1
+                return rx.redirect("/login")
+            return []
+        if isinstance(body, dict) and body.get("id"):
+            self._replace_message(str(body["id"]), body)
+        return []
+
+    # ------------------------------------------------------------------
+    # Eliminación lógica (§8.4, Q31, Q85): confirmación inline y soft
+    # delete; la UI muestra «Se eliminó un mensaje» y las respuestas
+    # existentes conservan su referencia con el marcador (Q75).
+    # ------------------------------------------------------------------
+
+    @rx.event
+    def ask_delete(self, message_id: str) -> None:
+        """Pide confirmación antes del borrado lógico."""
+        self.deleting_message_id = message_id
+        self.reacting_message_id = ""
+
+    @rx.event
+    def cancel_delete(self) -> None:
+        """Cierra la confirmación de borrado."""
+        self.deleting_message_id = ""
+
+    @rx.event
+    def confirm_delete(self) -> rx.event.EventSpec | list:
+        """Elimina el mensaje propio (borrado lógico en el backend)."""
+        message_id = self.deleting_message_id
+        if not message_id:
+            return []
+        self.is_sending = True
+        self.messages_error = ""
+        return rx.call_script(
+            fetch_script(
+                f"/api/messages/{quote(message_id, safe='')}",
+                method="DELETE",
+                request_id=message_id,
+            ),
+            callback=ConversationState.handle_delete_result,
+        )
+
+    @rx.event
+    def handle_delete_result(self, result: Any) -> list[rx.event.EventSpec]:
+        status, body, request_id = parse_response(result)
+        self.is_sending = False
+        if request_id != self.deleting_message_id:
+            return []
+        self.deleting_message_id = ""
+        if status != 204:
+            error_body = body if isinstance(body, dict) else {}
+            self.messages_error = self._error_message(error_body, status)
+            if status == 401:
+                self.poll_generation += 1
+                return [rx.redirect("/login")]
+            return []
+        self.messages = [
+            message
+            if message.id != request_id
+            else replace(
+                message,
+                content="Se eliminó un mensaje",
+                deleted=True,
+                reactions=[],
+            )
+            for message in self.messages
+        ]
+        return []
+
+    # ------------------------------------------------------------------
+    # Reacciones (§8.5–§8.6, Q12, Q70): una vigente por usuario y mensaje;
+    # cambiar reemplaza (PUT) y quitar es borrado lógico (DELETE, 204).
+    # ------------------------------------------------------------------
+
+    @rx.event
+    def open_reactions(self, message_id: str) -> None:
+        """Abre el picker de reacciones sobre una burbuja."""
+        self.reacting_message_id = message_id
+        self.deleting_message_id = ""
+
+    @rx.event
+    def close_reactions(self) -> None:
+        """Cierra el picker de reacciones."""
+        self.reacting_message_id = ""
+
+    @rx.event
+    def toggle_reaction(self, message_id: str, emoji: str) -> rx.event.EventSpec | list:
+        """Pone, cambia o quita la reacción propia según el estado actual."""
+        if emoji not in _REACTION_EMOJIS or not self.selected_conversation_id:
+            return []
+        message = next((item for item in self.messages if item.id == message_id), None)
+        already_mine = bool(
+            message
+            and any(
+                reaction.emoji == emoji and reaction.reacted_by_me for reaction in message.reactions
+            )
+        )
+        self.is_sending = True
+        self.messages_error = ""
+        return rx.call_script(
+            fetch_script(
+                f"/api/messages/{quote(message_id, safe='')}/reaction",
+                method="DELETE" if already_mine else "PUT",
+                payload=None if already_mine else {"emoji": emoji},
+                request_id=message_id,
+            ),
+            callback=ConversationState.handle_reaction_result,
+        )
+
+    @rx.event
+    def handle_reaction_result(self, result: Any) -> list[rx.event.EventSpec]:
+        status, body, request_id = parse_response(result)
+        self.is_sending = False
+        if request_id != self.reacting_message_id:
+            return []
+        self.reacting_message_id = ""
+        if status == 200:
+            # PUT devuelve el resumen completo del mensaje (§8.5).
+            self._set_reactions(request_id, self._reactions_from_dto(body))
+            return []
+        if status == 204:
+            # DELETE no devuelve cuerpo: se actualiza el chip propio en
+            # local y el sondeo reconcilia con el resumen del servidor.
+            self._remove_own_reaction(request_id)
+            return []
+        self.messages_error = self._error_message(body if isinstance(body, dict) else {}, status)
+        if status == 401:
+            self.poll_generation += 1
+            return [rx.redirect("/login")]
+        return []
+
     @rx.event
     def send_message(self, _form_data: dict | None = None) -> rx.event.EventSpec | list:
         """Envía un texto y vuelve a leerlo del backend para mostrar el estado real."""
+        if self.editing_message_id:
+            # El mismo form guarda la edición cuando el chip está activo.
+            return self.submit_edit()
         content = self.message_draft.strip()
         if not self.selected_conversation_id and not self.selected_recipient_id:
             self.messages_error = "Selecciona una conversación para enviar un mensaje."
@@ -592,6 +878,11 @@ class ConversationState(rx.State):
         self.cursor_id = ""
         self.cancel_reply()
         self.pending_message = ""
+        self.editing_message_id = ""
+        self.deleting_message_id = ""
+        self.reacting_message_id = ""
+        self.new_message_ids = []
+        self.new_messages_count = 0
         return [
             *pings,
             ConversationState.poll_conversation(),
@@ -728,10 +1019,10 @@ class ConversationState(rx.State):
         parsed, next_created_at, next_id = self._parse_message_page(body)
         if parsed is None:
             return []
+        known = {message.id for message in self.messages}
         if len(self.messages) > len(parsed):
             # El usuario cargó páginas anteriores: conserva el historial y
             # solo añade los mensajes nuevos que falten al final.
-            known = {message.id for message in self.messages}
             self.messages = [
                 *self.messages,
                 *[message for message in parsed if message.id not in known],
@@ -743,6 +1034,13 @@ class ConversationState(rx.State):
             self.messages = parsed
             self.cursor_created_at = next_created_at
             self.cursor_id = next_id
+        fresh = [message.id for message in parsed if message.id not in known]
+        if fresh:
+            # Notificación visual interna (roadmap Iteración 5): el script de
+            # scroll confirma si la vista estaba al final; si no, la píldora
+            # avisa y las burbujas nuevas quedan resaltadas.
+            self.new_message_ids = fresh
+            self.new_messages_count = len(fresh)
         return self.mark_conversation_read()
 
     @rx.event
@@ -785,6 +1083,8 @@ class ConversationState(rx.State):
         reintentando hasta 4 s porque React puede pintar los mensajes después
         del evento; en el sondeo solo baja si el usuario ya estaba cerca del
         final, para no arrastrarle la vista mientras lee mensajes antiguos.
+        El resultado («scrolled»/«kept») decide si la píldora de mensajes
+        nuevos se queda o se limpia.
         """
         condition = "true" if force else "cerca"
         return rx.call_script(
@@ -795,14 +1095,23 @@ class ConversationState(rx.State):
             "if(box.scrollHeight<=box.clientHeight+10){"
             "if(++intentos<40){setTimeout(baja,100);}return;}"
             "const cerca=box.scrollHeight-box.scrollTop-box.clientHeight<120;"
-            "if(" + condition + "){box.scrollTop=box.scrollHeight;}};"
-            "baja();return 'ok';})()",
+            "if(" + condition + "){box.scrollTop=box.scrollHeight;return 'scrolled';}"
+            "return 'kept';};"
+            "return baja()||'pending';})()",
             callback=ConversationState.handle_scroll_done,
         )
 
     @rx.event
-    def handle_scroll_done(self, _result: Any) -> None:
-        """El script de scroll no necesita respuesta."""
+    def handle_scroll_done(self, result: Any) -> None:
+        """Limpia la píldora de mensajes nuevos si la vista ya bajó al final."""
+        if result == "scrolled":
+            self.new_message_ids = []
+            self.new_messages_count = 0
+
+    @rx.event
+    def scroll_to_new_messages(self) -> rx.event.EventSpec:
+        """Baja a los mensajes nuevos señalados por la píldora."""
+        return self._scroll_script(True)
 
     @rx.event
     def handle_typing_ack(self, result: Any) -> list[rx.event.EventSpec]:
@@ -843,6 +1152,38 @@ class ConversationState(rx.State):
         """Id del último mensaje cargado, para marcar la lectura (§7.10)."""
         return self.messages[-1].id if self.messages else ""
 
+    def _replace_message(self, message_id: str, dto: dict[str, Any]) -> None:
+        """Sustituye un mensaje del historial por el `Message` actualizado."""
+        message = self._message_from_dto(dto)
+        if message is None:
+            return
+        self.messages = [message if item.id == message_id else item for item in self.messages]
+
+    def _set_reactions(self, message_id: str, reactions: list[ReactionItem]) -> None:
+        """Actualiza los chips de reacciones de un mensaje (respuesta §8.5)."""
+        self.messages = [
+            item if item.id != message_id else replace(item, reactions=reactions)
+            for item in self.messages
+        ]
+
+    def _remove_own_reaction(self, message_id: str) -> None:
+        """Quita el chip propio tras un `DELETE` de reacción (204 sin cuerpo)."""
+        self.messages = [
+            item
+            if item.id != message_id
+            else replace(
+                item,
+                reactions=[
+                    replace(reaction, count=reaction.count - 1, reacted_by_me=False)
+                    if reaction.reacted_by_me and reaction.count > 1
+                    else reaction
+                    for reaction in item.reactions
+                    if not (reaction.reacted_by_me and reaction.count <= 1)
+                ],
+            )
+            for item in self.messages
+        ]
+
     def _select_and_load(self, conversation: ConversationItem) -> rx.event.EventSpec | list:
         pings = self._typing_pings(False)
         self.poll_generation += 1
@@ -858,6 +1199,11 @@ class ConversationState(rx.State):
         self.cursor_id = ""
         self.cancel_reply()
         self.pending_message = ""
+        self.editing_message_id = ""
+        self.deleting_message_id = ""
+        self.reacting_message_id = ""
+        self.new_message_ids = []
+        self.new_messages_count = 0
         self.is_loading_messages = True
         path = f"/api/conversations/{quote(conversation.id, safe='')}/messages?limit=50"
         return [

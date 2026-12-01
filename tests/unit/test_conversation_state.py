@@ -100,3 +100,130 @@ def test_handle_refresh_result_asigna_cursor_al_reemplazar() -> None:
     fuente = _RUTA_ESTADO.read_text(encoding="utf-8")
     assert "self.cursor_id = next_id" in fuente
     assert "self.cursor_created_at = next_created_at" in fuente
+
+
+def test_parse_message_page_lee_edicion_y_reacciones() -> None:
+    """`edited_at` llega como `edited` y las reacciones como chips (§3.4.1)."""
+    cuerpo = {
+        "items": [
+            {
+                "id": "m1",
+                "type": "text",
+                "content": "Texto corregido",
+                "created_at": "2026-11-28T18:00:00Z",
+                "edited_at": "2026-11-28T18:05:00Z",
+                "author": {"id": "u1", "alias": "keller"},
+                "reactions": [
+                    {"emoji": "👍", "count": 2, "reacted_by_me": True},
+                    {"emoji": "❤️", "count": 1, "reacted_by_me": False},
+                ],
+            },
+        ]
+    }
+
+    items, _, _ = ConversationState._parse_message_page(cuerpo)
+
+    assert items is not None
+    assert items[0].edited is True
+    assert [(r.emoji, r.count, r.reacted_by_me) for r in items[0].reactions] == [
+        ("👍", 2, True),
+        ("❤️", 1, False),
+    ]
+
+
+def test_parse_message_page_reacciones_malformadas_se_ignoran() -> None:
+    """Las entradas de reacciones inválidas no invalidan la página entera."""
+    cuerpo = {
+        "items": [
+            {
+                "id": "m1",
+                "type": "text",
+                "content": "Hola",
+                "created_at": "2026-11-28T18:00:00Z",
+                "author": {"id": "u1", "alias": "keller"},
+                "reactions": ["no-soy-dict", {"count": 3}, {"emoji": "✅", "count": 0}],
+            },
+        ]
+    }
+
+    items, _, _ = ConversationState._parse_message_page(cuerpo)
+
+    assert items is not None
+    assert [(r.emoji, r.count, r.reacted_by_me) for r in items[0].reactions] == [
+        ("✅", 1, False)
+    ]
+
+
+def test_parse_message_page_resuelve_textos_de_sistema() -> None:
+    """Los mensajes de sistema muestran su evento en español (Q100)."""
+    base = {"type": "system", "created_at": "2026-11-28T18:00:00Z", "author": None}
+    cuerpo = {
+        "items": [
+            {
+                **base,
+                "id": "m1",
+                "system_event": "conversation_created",
+                "system_data": {"nombre": "Proyecto", "creado_por": "u1"},
+            },
+            {
+                **base,
+                "id": "m2",
+                "system_event": "name_changed",
+                "system_data": {"nombre_anterior": "A", "nombre_nuevo": "B"},
+            },
+            {**base, "id": "m3", "system_event": "member_added", "system_data": {}},
+            {**base, "id": "m4", "system_event": "admin_changed", "system_data": {}},
+            {**base, "id": "m5", "system_event": "desconocido", "system_data": None},
+        ]
+    }
+
+    items, _, _ = ConversationState._parse_message_page(cuerpo)
+
+    assert items is not None
+    contenidos = [item.content for item in items]
+    assert contenidos == [
+        "Se creó el grupo «Proyecto»",
+        "El grupo ahora se llama «B»",
+        "Se añadió un miembro al grupo",
+        "Hay un administrador nuevo en el grupo",
+        "Actualización de la conversación",
+    ]
+
+
+def test_los_emojis_de_reaccion_coinciden_con_el_backend() -> None:
+    """Los siete emojis de V1 (Q12) deben ser exactamente los del backend."""
+    import typing
+
+    from Chatly.backend.schemas.chat import ReactionBody
+
+    permitidos_backend = set(
+        typing.get_args(ReactionBody.model_fields["emoji"].annotation)
+    )
+    assert set(conversation_state._REACTION_EMOJIS) == permitidos_backend
+    assert len(conversation_state._REACTION_EMOJIS) == 7
+
+
+def test_estado_mensajeria_it5_definiciones_y_usos() -> None:
+    """Guarda de regresión: los handlers nuevos usan métodos que existen."""
+    import re
+
+    fuente = _RUTA_ESTADO.read_text(encoding="utf-8")
+    usados = set(re.findall(r"self\.(_\w+)\(", fuente))
+    definidos = set(re.findall(r"def (_\w+)\(", fuente))
+    assert usados - definidos == set()
+    for evento in (
+        "start_edit",
+        "cancel_edit",
+        "submit_edit",
+        "handle_edit_result",
+        "ask_delete",
+        "cancel_delete",
+        "confirm_delete",
+        "handle_delete_result",
+        "open_reactions",
+        "close_reactions",
+        "toggle_reaction",
+        "handle_reaction_result",
+        "scroll_to_new_messages",
+    ):
+        assert f"def {evento}(" in fuente, f"Falta el evento {evento}"
