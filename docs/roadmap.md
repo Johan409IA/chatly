@@ -392,36 +392,36 @@ Se conserva el calendario base y la fecha de entrega. La funcionalidad social se
 
 ### Tareas
 
-- [ ] Configurar `@supabase/supabase-js` dentro del frontend administrado por Reflex.
-- [ ] Implementar módulo JS de inicialización, ciclo de vida y limpieza de canales.
-- [ ] Configurar Postgres Changes para mensajes, cambios de mensajes, reacciones, votos y eventos persistidos necesarios.
-- [ ] Habilitar únicamente las tablas necesarias en la publicación `supabase_realtime`.
-- [ ] Configurar políticas de autorización de Realtime basadas en membresías y periodos.
-- [ ] Implementar Presence para online/offline, soportando varias pestañas/sesiones.
-- [ ] Implementar Broadcast para `escribiendo…` con expiración de cinco segundos.
-- [ ] Suscribir/desuscribir al cambiar de conversación o cerrar sesión.
-- [ ] Gestionar reconexión, re-suscripción, eventos duplicados y eventos fuera de orden.
-- [ ] Implementar actualización de JWT y expiración aproximada de diez minutos según configuración acordada.
-- [ ] Al expulsar a un usuario, retirar la suscripción en cliente y hacer que el backend/DB impida nuevas lecturas y eventos; probar la ventana de autorización de conexiones ya establecidas.
-- [ ] Crear pruebas con 3–5 sesiones/navegadores simultáneos.
+- [x] Configurar `@supabase/supabase-js` dentro del frontend administrado por Reflex. <!-- ya declarado en rxconfig (frontend_packages); el componente `components/realtime_bridge.py` importa `createClient` desde el bundle de Vite -->
+- [x] Implementar módulo JS de inicialización, ciclo de vida y limpieza de canales. <!-- `assets/js/realtime-bridge.js` (window.ChatlyRealtime): registro de pestaña, refresh de JWT, canales, apagado en logout -->
+- [x] Configurar Postgres Changes para mensajes, cambios de mensajes, reacciones, votos y eventos persistidos necesarios. <!-- suscripción a mensajes/reacciones/miembros/conversaciones en `conversation:<id>`; encuestas y votos se cablean en la Iteración 7 junto a sus tablas y su UI -->
+- [x] Habilitar únicamente las tablas necesarias en la publicación `supabase_realtime`. <!-- migración 0011_realtime: las 4 tablas existentes; las de encuestas se añaden en su migración (Iteración 7). Pendiente de aplicar en Supabase (decisión del equipo) -->
+- [x] Configurar políticas de autorización de Realtime basadas en membresías y periodos. <!-- 6 políticas sobre realtime.messages con app.topic_*/can_view_presence/is_active_member (0011_realtime) -->
+- [x] Implementar Presence para online/offline, soportando varias pestañas/sesiones. <!-- track propio en `presence:user:<uid>` con clave user_id:session_key por pestaña; el consumo en tarjetas llega con Descubrir (Iteración 8) -->
+- [x] Implementar Broadcast para `escribiendo…` con expiración de cinco segundos. <!-- Broadcast typing (throttle 1/s, TTL 5 s) + reflejo de nombres vía POST /api/realtime/typing; se retiró el puente REST -->
+- [x] Suscribir/desuscribir al cambiar de conversación o cerrar sesión. <!-- setActiveConversation/setConversations/shutdown; logout llama a shutdown -->
+- [x] Gestionar reconexión, re-suscripción, eventos duplicados y eventos fuera de orden. <!-- backoff 1/2/4/8/16/30 s, re-registro, resincronización por ingest de membresía; el ingest relee bajo RLS y descarta versiones viejas -->
+- [x] Implementar actualización de JWT y expiración aproximada de diez minutos según configuración acordada. <!-- refresh cada ~9 min → supabase.realtime.setAuth; token solo en memoria (Q61) -->
+- [x] Al expulsar a un usuario, retirar la suscripción en cliente y hacer que el backend/DB impida nuevas lecturas y eventos; probar la ventana de autorización de conexiones ya establecidas. <!-- trigger conversation.access_revoked → desuscripción cooperativa + RLS; la prueba E2E de la ventana queda pendiente (tarea siguiente) -->
+- [ ] Crear pruebas con 3–5 sesiones/navegadores simultáneos. <!-- diferida por decisión del equipo: el entorno E2E quedó para después; ver docs/plan/iteracion-6 -->
 
 ### Nuevas tareas de eventos sociales
 
-- [ ] Incorporar eventos/notificaciones privados para solicitud de unión recibida por el administrador.
-- [ ] Notificar al solicitante cuando su solicitud sea aceptada, rechazada o expire.
-- [ ] Propagar el cambio de administrador para que el nuevo administrador pueda gestionar las solicitudes pendientes.
-- [ ] Propagar la revocación de visibilidad de un grupo para retirar su presencia de resultados externos sin afectar a sus integrantes.
-- [ ] Reflejar cambios de visibilidad pública del perfil en los resultados de descubrimiento; el backend seguirá siendo la fuente de verdad.
-- [ ] Utilizar Presence para mostrar el estado online en las tarjetas de personas cuando esté disponible.
-- [ ] No emitir un evento por cada cambio de interés: las recomendaciones se recalculan al abrir Descubrir o actualizar resultados.
-- [ ] Añadir los nuevos eventos y sus permisos a `realtime-events.md` y `authorization-matrix.md`.
+- [x] Incorporar eventos/notificaciones privados para solicitud de unión recibida por el administrador. <!-- trigger join_request.created (0011_realtime) + banner interno (RealtimeState) -->
+- [x] Notificar al solicitante cuando su solicitud sea aceptada, rechazada o expire. <!-- trigger join_request.resolved; la expiración automática llega con pg_cron en la Iteración 8 -->
+- [x] Propagar el cambio de administrador para que el nuevo administrador pueda gestionar las solicitudes pendientes. <!-- según realtime-events.md §5.1: sin evento dedicado; el cambio llega por Postgres Changes del grupo y el nuevo admin consulta GET /join-requests al abrir la información -->
+- [x] Propagar la revocación de visibilidad de un grupo para retirar su presencia de resultados externos sin afectar a sus integrantes. <!-- trigger discover.group_unpublished; su consumo en la UI de Descubrir llega en la Iteración 8 -->
+- [x] Reflejar cambios de visibilidad pública del perfil en los resultados de descubrimiento; el backend seguirá siendo la fuente de verdad. <!-- trigger discover.person_hidden (solo true→false); cola de invalidaciones en RealtimeState -->
+- [ ] Utilizar Presence para mostrar el estado online en las tarjetas de personas cuando esté disponible. <!-- el mecanismo está listo (track y suscripción a terceros por visibilidad pública); las tarjetas son UI de la Iteración 8 -->
+- [x] No emitir un evento por cada cambio de interés: las recomendaciones se recalculan al abrir Descubrir o actualizar resultados. <!-- no hay trigger sobre intereses_usuario -->
+- [x] Añadir los nuevos eventos y sus permisos a `realtime-events.md` y `authorization-matrix.md`. <!-- contratos ya redactados; se documentaron los triggers como emisores y el reflejo de typing en §9 -->
 
 ### Entregables
 
 - Mensajes y cambios persistidos visibles en tiempo real.
 - Presencia y escritura.
 - Notificaciones internas de solicitudes de unión.
-- Suscripciones autorizadas y pruebas multiusuario/reconexión.
+- Suscripciones autorizadas y pruebas multiusuario/reconexión. <!-- pruebas multiusuario E2E diferidas por decisión del equipo; cubiertas por unitarias e integración -->
 
 ### Criterios de salida
 
@@ -430,6 +430,8 @@ Se conserva el calendario base y la fecha de entrega. La funcionalidad social se
 - La presencia refleja varias sesiones de un mismo usuario.
 - El indicador de escritura desaparece al dejar de recibir eventos durante cinco segundos.
 - Las notificaciones sociales solo llegan a los usuarios autorizados.
+
+> **Nota (2026-12-01):** la implementación está completa en código (migración `0011_realtime` creada sin aplicar, backend ingest, bridge JS, estados sin sondeo). La verificación E2E multi-sesión y la activación en Supabase (aplicar migración + habilitar Realtime Authorization) quedan pendientes por decisión del equipo; ver `docs/plan/iteracion-6-realtime-presencia-notificaciones.md`.
 
 ## Iteración 7 — Encuestas y votaciones
 

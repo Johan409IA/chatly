@@ -110,6 +110,7 @@ _LIST_CONVERSATIONS_SQL = text(
     ) lm on true
     where c.eliminado_en is null
       and (cast(:include_hidden as boolean) or coalesce(pref.oculta, false) = false)
+      and (cast(:conversation_id as uuid) is null or c.id = :conversation_id)
     order by c.ultimo_mensaje_en desc nulls last, c.id
     """
 )
@@ -141,6 +142,25 @@ def _preview(row) -> str | None:
     return content
 
 
+def _summary(row) -> ConversationSummary:
+    """Fila de la bandeja al DTO `ConversationSummary` (§3.6)."""
+    return ConversationSummary(
+        id=row.id,
+        type=row.tipo,
+        name=row.nombre or "Usuario",
+        avatar_url=row.ruta_avatar,
+        initials=_initials(row.nombre or "Usuario"),
+        last_message_at=row.ultimo_mensaje_en,
+        last_message_preview=_preview(row),
+        unread_count=int(row.no_leidos),
+        is_archived=bool(row.archivada),
+        my_role=row.rol,
+        members_count=int(row.total_miembros),
+        is_discoverable=bool(row.es_descubrible),
+        description=row.descripcion,
+    )
+
+
 class ConversationRepository:
     """Acceso a `conversaciones`, `miembros_conversacion` y `mensajes`."""
 
@@ -157,28 +177,71 @@ class ConversationRepository:
             rows = (
                 await session.execute(
                     _LIST_CONVERSATIONS_SQL,
-                    {"actor_id": actor, "include_hidden": include_hidden},
+                    {
+                        "actor_id": actor,
+                        "include_hidden": include_hidden,
+                        "conversation_id": None,
+                    },
                 )
             ).all()
-        items = [
-            ConversationSummary(
-                id=row.id,
-                type=row.tipo,
-                name=row.nombre or "Usuario",
-                avatar_url=row.ruta_avatar,
-                initials=_initials(row.nombre or "Usuario"),
-                last_message_at=row.ultimo_mensaje_en,
-                last_message_preview=_preview(row),
-                unread_count=int(row.no_leidos),
-                is_archived=bool(row.archivada),
-                my_role=row.rol,
-                members_count=int(row.total_miembros),
-                is_discoverable=bool(row.es_descubrible),
-                description=row.descripcion,
-            )
-            for row in rows
-        ]
+        items = [_summary(row) for row in rows]
         return ConversationList(items=items, total_unread=sum(item.unread_count for item in items))
+
+    async def get_summary(
+        self, actor_id: str, conversation_id: str
+    ) -> ConversationSummary | None:
+        """Resumen de una conversación visible para el actor (ingest Realtime).
+
+        Devuelve `None` si la conversación no existe, el actor ya no es
+        integrante activo o la ocultó. Es la misma consulta que la bandeja,
+        así el preview y los no leídos llegan ya calculados.
+        """
+        actor = UUID(actor_id)
+        async with actor_transaction(actor) as session:
+            row = (
+                await session.execute(
+                    _LIST_CONVERSATIONS_SQL,
+                    {
+                        "actor_id": actor,
+                        "include_hidden": False,
+                        "conversation_id": UUID(conversation_id),
+                    },
+                )
+            ).first()
+        return _summary(row) if row is not None else None
+
+    async def member_display_names(
+        self, actor_id: str, conversation_id: str, user_ids: list[UUID]
+    ) -> list[str]:
+        """Nombres visibles de integrantes activos (reflejo del typing).
+
+        Solo devuelve filas de miembros activos de la conversación, así que
+        un actor malicioso no puede sondear nombres de ajenos: el indicador
+        se pinta con nombres que él mismo vería en el chat.
+        """
+        if not user_ids:
+            return []
+        async with actor_transaction(UUID(actor_id)) as session:
+            rows = (
+                await session.execute(
+                    text(
+                        """
+                        select coalesce(nullif(p.nombre_visible, ''), p.alias) as nombre
+                        from public.miembros_conversacion m
+                        join public.perfiles p on p.id = m.usuario_id
+                        where m.conversacion_id = :conversation_id
+                          and m.usuario_id = any(:user_ids)
+                          and m.salido_en is null
+                          and m.estado = 'active'
+                        """
+                    ),
+                    {
+                        "conversation_id": UUID(conversation_id),
+                        "user_ids": user_ids,
+                    },
+                )
+            ).all()
+        return [row.nombre for row in rows if row.nombre]
 
     # ------------------------------------------------------------------
     # Detalle (§7.4)

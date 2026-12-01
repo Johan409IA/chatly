@@ -14,6 +14,7 @@ from Chatly.backend.api.routes.chat import router as chat_router
 from Chatly.backend.api.routes.health import router as health_router
 from Chatly.backend.api.routes.interests import router as interests_router
 from Chatly.backend.api.routes.profile import router as profile_router
+from Chatly.backend.api.routes.realtime import router as realtime_router
 from Chatly.backend.core.errors import (
     DomainError,
     domain_error_handler,
@@ -24,6 +25,7 @@ from Chatly.backend.core.jwt import get_jwt_verifier
 from Chatly.backend.core.logging import configure_logging
 from Chatly.backend.core.settings import get_settings
 from Chatly.backend.database.session import get_app_engine
+from Chatly.backend.services.realtime_registry import get_realtime_registry
 from Chatly.pages.auth.confirm import confirm_page
 from Chatly.pages.auth.forgot_password import forgot_password_page
 from Chatly.pages.auth.login import login_page
@@ -97,11 +99,21 @@ api_app.include_router(auth_router)
 api_app.include_router(interests_router)
 api_app.include_router(profile_router)
 api_app.include_router(chat_router)
+api_app.include_router(realtime_router)
 api_app.add_exception_handler(DomainError, domain_error_handler)
 api_app.add_exception_handler(RequestValidationError, validation_exception_handler)
 api_app.add_exception_handler(Exception, unhandled_exception_handler)
 
-app = rx.App(api_transformer=api_app, stylesheets=["auth.css", "chat.css", "profile.css"])
+app = rx.App(
+    api_transformer=api_app,
+    stylesheets=["auth.css", "chat.css", "profile.css"],
+    # El puente de Realtime se define antes del bundle: los hooks del
+    # componente encuentran `window.ChatlyRealtime` al montar.
+    head_components=[rx.script(src="/js/realtime-bridge.js")],
+)
+# El ingest empuja deltas al estado de las pestañas registradas: la API
+# necesita la app para `modify_state` (architecture.md §4.4).
+get_realtime_registry().bind_app(app)
 # Página protegida: sin sesión válida, la guarda redirige a /login.
 app.add_page(
     index,

@@ -1,8 +1,11 @@
-"""Estado de la interfaz de conversaciones, alimentado por la API de Chatly."""
+"""Estado de la interfaz de conversaciones, alimentado por la API de Chatly.
 
-import asyncio
+Las actualizaciones en vivo llegan por Supabase Realtime: el bridge del
+navegador envía identificadores a `/api/realtime/ingest` y el backend aplica
+el resultado autorizado con `App.modify_state`. No hay sondeo.
+"""
+
 import json
-import time
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
@@ -42,6 +45,9 @@ class ConversationItem:
     last_message_at: str
     unread_count: int
     members_count: int
+    # Marca de tiempo ISO sin formatear: el merge en vivo reordena la
+    # bandeja por ella (el texto «18:25» no ordena bien entre días).
+    sort_key: str = ""
 
 
 @dataclass(frozen=True)
@@ -141,14 +147,11 @@ class ConversationState(rx.State):
     selected_recipient_name: str = ""
     selected_recipient_initials: str = "CH"
     selected_recipient_avatar_url: str = ""
-    # Sondeo de la conversación abierta (puente REST hasta la Iteración 6):
-    # cada generación invalida los bucles anteriores al cerrar o cambiar de
-    # chat, así que nunca quedan dos sondeando la misma conversación.
-    poll_generation: int = 0
+    # Nombres de quienes están escribiendo en el chat abierto; el bridge los
+    # resuelve desde el mapa de integrantes y expiran a los 5 s (Q77/Q96).
     typing_names: list[str] = []
-    last_typing_ping: float = 0.0
-    # La carga inicial (y el envío) pegan la vista al último mensaje; el
-    # sondeo solo baja si el usuario ya estaba cerca del final.
+    # La carga inicial (y el envío) pegan la vista al último mensaje; los
+    # eventos en vivo solo bajan si el usuario ya estaba cerca del final.
     force_scroll_next: bool = False
 
     @rx.var
@@ -267,11 +270,15 @@ class ConversationState(rx.State):
                     last_message_at=self._format_time(str(item.get("last_message_at") or "")),
                     unread_count=self._int_value(item.get("unread_count")),
                     members_count=self._int_value(item.get("members_count")),
+                    sort_key=str(item.get("last_message_at") or ""),
                 )
             )
 
         self.conversations = parsed
         self.total_unread = self._int_value(body.get("total_unread"))
+        sync = self._bridge_script(
+            f"setConversations({json.dumps([conversation.id for conversation in parsed])})"
+        )
         selected = next(
             (
                 conversation
@@ -285,14 +292,14 @@ class ConversationState(rx.State):
             self.selected_conversation_initials = selected.initials
             self.selected_conversation_avatar_url = selected.avatar_url
             self.selected_conversation_members_count = selected.members_count
-            return []
+            return [sync]
         self.selected_conversation_id = ""
         self.selected_conversation_name = ""
         self.selected_conversation_initials = "CH"
         self.selected_conversation_avatar_url = ""
         self.selected_conversation_members_count = 0
         self.messages = []
-        return []
+        return [sync]
 
     @rx.event
     def select_conversation(self, conversation_id: str) -> rx.event.EventSpec | list:
@@ -308,9 +315,17 @@ class ConversationState(rx.State):
     @rx.event
     def close_conversation(self) -> list[rx.event.EventSpec]:
         """Vuelve a la lista en pantallas pequeñas."""
-        pings = self._typing_pings(False)
-        self.poll_generation += 1
+        self._reset_selected_chat()
         self.typing_names = []
+        self.selected_recipient_id = ""
+        self.selected_recipient_alias = ""
+        self.selected_recipient_name = ""
+        self.selected_recipient_initials = "CH"
+        self.selected_recipient_avatar_url = ""
+        return [self._bridge_script("setActiveConversation('')")]
+
+    def _reset_selected_chat(self) -> None:
+        """Limpia la conversación abierta y su historial local."""
         self.selected_conversation_id = ""
         self.selected_conversation_name = ""
         self.selected_conversation_initials = "CH"
@@ -327,12 +342,6 @@ class ConversationState(rx.State):
         self.reacting_message_id = ""
         self.new_message_ids = []
         self.new_messages_count = 0
-        self.selected_recipient_id = ""
-        self.selected_recipient_alias = ""
-        self.selected_recipient_name = ""
-        self.selected_recipient_initials = "CH"
-        self.selected_recipient_avatar_url = ""
-        return pings
 
     @rx.event
     def load_messages(self) -> rx.event.EventSpec | list:
@@ -599,7 +608,6 @@ class ConversationState(rx.State):
             error_body = body if isinstance(body, dict) else {}
             self.messages_error = self._error_message(error_body, status)
             if status == 401:
-                self.poll_generation += 1
                 return rx.redirect("/login")
             return []
         if isinstance(body, dict) and body.get("id"):
@@ -651,7 +659,6 @@ class ConversationState(rx.State):
             error_body = body if isinstance(body, dict) else {}
             self.messages_error = self._error_message(error_body, status)
             if status == 401:
-                self.poll_generation += 1
                 return [rx.redirect("/login")]
             return []
         self.messages = [
@@ -720,12 +727,11 @@ class ConversationState(rx.State):
             return []
         if status == 204:
             # DELETE no devuelve cuerpo: se actualiza el chip propio en
-            # local y el sondeo reconcilia con el resumen del servidor.
+            # local y el ingest reconcilia con el resumen del servidor.
             self._remove_own_reaction(request_id)
             return []
         self.messages_error = self._error_message(body if isinstance(body, dict) else {}, status)
         if status == 401:
-            self.poll_generation += 1
             return [rx.redirect("/login")]
         return []
 
@@ -795,15 +801,19 @@ class ConversationState(rx.State):
         self.message_draft = ""
         self.cancel_reply()
         if self.selected_conversation_id:
-            return self.load_messages()
-        # Primer mensaje del chat nuevo (§7.2.1): la conversación ya existe
-        # y el sondeo (arrancado en `select_user`) la empieza a consultar.
+            return [self._bridge_script("typing('')"), self.load_messages()]
+        # Primer mensaje del chat nuevo (§7.2.1): la conversación ya existe y
+        # el bridge empieza a seguir su topic de Realtime.
         conversation_id = body.get("conversation_id")
         if isinstance(conversation_id, str) and conversation_id:
             self.selected_conversation_id = conversation_id
             self.selected_recipient_id = ""
-            return self.load_messages()
-        return []
+            return [
+                self._bridge_script("typing('')"),
+                self._bridge_script(f"setActiveConversation({json.dumps(conversation_id)})"),
+                self.load_messages(),
+            ]
+        return [self._bridge_script("typing('')")]
 
     @rx.event
     def set_search_query(self, value: str) -> rx.event.EventSpec | None:
@@ -857,8 +867,6 @@ class ConversationState(rx.State):
         """Abre el chat privado existente o la vista previa temporal (§7.2, Q20)."""
         if not user_id:
             return []
-        pings = self._typing_pings(False)
-        self.poll_generation += 1
         self.typing_names = []
         self.search_query = ""
         self.user_results = []
@@ -884,8 +892,7 @@ class ConversationState(rx.State):
         self.new_message_ids = []
         self.new_messages_count = 0
         return [
-            *pings,
-            ConversationState.poll_conversation(),
+            self._bridge_script("setActiveConversation('')"),
             rx.call_script(
                 fetch_script(
                     "/api/conversations/direct",
@@ -933,87 +940,159 @@ class ConversationState(rx.State):
             self.selected_conversation_initials = self.selected_recipient_initials
             self.selected_conversation_avatar_url = self.selected_recipient_avatar_url
         self.selected_recipient_id = ""
-        # El sondeo ya está corriendo (arrancado en `select_user`); un
-        # callback devuelve un solo evento para no perder eventos.
-        return self.load_messages()
+        # Un solo callback: primero suscribe el topic y luego carga historial.
+        return [
+            self._bridge_script(f"setActiveConversation({json.dumps(conversation_id)})"),
+            self.load_messages(),
+        ]
 
     @rx.event
-    def set_message_draft(self, value: str) -> list[rx.event.EventSpec]:
+    def set_message_draft(self, value: str) -> rx.event.EventSpec | None:
+        """Guarda el borrador y avisa al bridge para emitir `typing` (Q96)."""
         self.message_draft = value
-        return self._typing_pings(bool(value.strip()))
+        return self._bridge_script(f"typing({json.dumps(value)})")
 
     # ------------------------------------------------------------------
-    # Sondeo y señales efímeras (puente REST hasta la Iteración 6)
+    # Actualizaciones en vivo (Supabase Realtime → ingest → modify_state)
     # ------------------------------------------------------------------
 
-    @rx.event(background=True)
-    async def poll_conversation(self) -> None:
-        """Sondea la conversación abierta mientras haya un chat abierto.
+    def apply_realtime_update(self, update: dict[str, Any]) -> None:
+        """Aplica un cambio ya autorizado y releído por el backend (§9.2).
 
-        Cada 2 s pregunta quién está escribiendo; cada 4 s refresca el
-        historial en silencio y cada 10 s la bandeja. Termina en cuanto
-        cambia la generación (chat cerrado o cambiado) o no hay chat.
+        Corre dentro de `App.modify_state`, así que cada asignación marca el
+        delta que Reflex entrega al navegador. `summary` manda sobre la
+        bandeja (preview, no leídos, orden); `message`/`messages` mantienen
+        el historial abierto al día.
         """
-        async with self:
-            generation = self.poll_generation
-        tick = 0
-        while True:
-            await asyncio.sleep(2)
-            async with self:
-                if self.poll_generation != generation or not self.has_selected_chat:
-                    return
-                target = self.selected_conversation_id
-                tick += 1
-            if not target:
-                # Chat temporal (Q146): nada que sondear hasta el primer mensaje.
-                continue
-            base_path = f"/api/conversations/{quote(target, safe='')}"
-            yield rx.call_script(
-                fetch_script(f"{base_path}/typing", request_id=target),
-                callback=ConversationState.handle_typing_result,
+        conversation_id = str(update.get("conversation_id") or "")
+        if not conversation_id:
+            return
+
+        if update.get("remove"):
+            self._remove_conversation(conversation_id)
+            return
+
+        summary = update.get("summary")
+        if isinstance(summary, dict):
+            self._merge_summary(summary)
+
+        if conversation_id != self.selected_conversation_id:
+            return
+
+        kind = str(update.get("kind") or "")
+        if kind == "typing":
+            names = update.get("names")
+            self.typing_names = (
+                [str(name) for name in names if name] if isinstance(names, list) else []
             )
-            if tick % 2 == 0:
-                yield rx.call_script(
-                    fetch_script(f"{base_path}/messages?limit=50", request_id=target),
-                    callback=ConversationState.handle_refresh_result,
-                )
-            if tick % 5 == 0:
-                yield ConversationState.refresh_conversations()
+            return
+        if kind == "membership":
+            incoming = update.get("messages")
+            if isinstance(incoming, list):
+                self._merge_read_states(incoming)
+            return
+        if kind == "conversation":
+            return
 
-    @rx.event
-    def refresh_conversations(self) -> rx.event.EventSpec:
-        """Recarga la bandeja sin estado de carga (la lanza el sondeo)."""
-        return rx.call_script(
-            fetch_script("/api/conversations"),
-            callback=ConversationState.handle_conversations_result,
+        message = update.get("message")
+        if isinstance(message, dict):
+            # Pista de UX (§9): si el usuario estaba al final del chat, el
+            # mensaje nuevo se ve de inmediato y no hace falta la píldora.
+            at_bottom = update.get("viewport") == "bottom"
+            self._upsert_live_message(message, notify=not at_bottom)
+
+    def _merge_summary(self, summary: dict[str, Any]) -> None:
+        """Reemplaza o inserta el resumen de la bandeja y reordena por fecha."""
+        item = self._conversation_from_dto(summary)
+        if item is None:
+            return
+        others = [conversation for conversation in self.conversations if conversation.id != item.id]
+        self.conversations = sorted(
+            [*others, item],
+            key=lambda conversation: conversation.sort_key,
+            reverse=True,
         )
+        self.total_unread = sum(conversation.unread_count for conversation in self.conversations)
+        if item.id == self.selected_conversation_id:
+            self.selected_conversation_name = item.name
+            self.selected_conversation_initials = item.initials
+            self.selected_conversation_avatar_url = item.avatar_url
+            self.selected_conversation_members_count = item.members_count
 
-    @rx.event
-    def handle_typing_result(self, result: Any) -> list[rx.event.EventSpec]:
-        status, body, request_id = parse_response(result)
-        if request_id != self.selected_conversation_id:
-            return []
-        if status == 401:
-            self.poll_generation += 1
-            return [rx.redirect("/login")]
-        if status != 200:
+    def _remove_conversation(self, conversation_id: str) -> None:
+        """Quita una conversación revocada/oculta de la bandeja y del chat."""
+        self.conversations = [
+            conversation
+            for conversation in self.conversations
+            if conversation.id != conversation_id
+        ]
+        self.total_unread = sum(conversation.unread_count for conversation in self.conversations)
+        if conversation_id == self.selected_conversation_id:
+            self._reset_selected_chat()
             self.typing_names = []
-            return []
-        typing = body.get("typing")
-        self.typing_names = (
-            [str(name) for name in typing if name] if isinstance(typing, list) else []
+
+    def _upsert_live_message(self, dto: dict[str, Any], *, notify: bool = True) -> None:
+        """Inserta o reemplaza un mensaje del historial abierto."""
+        message = self._message_from_dto(dto)
+        if message is None:
+            return
+        known = {item.id for item in self.messages}
+        if message.id in known:
+            # El DTO del ingest ya trae el estado vigente (editado, borrado,
+            # reacciones y lectura): reemplazar es correcto.
+            self.messages = [
+                message if item.id == message.id else item for item in self.messages
+            ]
+            return
+        self.messages = [*self.messages, message]
+        if notify and not self._is_own_message(message):
+            self.new_message_ids = [*self.new_message_ids, message.id]
+            self.new_messages_count = len(self.new_message_ids)
+
+    def _merge_read_states(self, items: list[Any]) -> None:
+        """Actualiza ✓✓ de los mensajes visibles sin tocar el historial."""
+        reads = {
+            str(item.get("id")): item
+            for item in items
+            if isinstance(item, dict) and item.get("id")
+        }
+        merged: list[MessageItem] = []
+        for current in self.messages:
+            fresh = reads.get(current.id)
+            parsed = self._message_from_dto(fresh) if isinstance(fresh, dict) else None
+            merged.append(
+                replace(current, read=parsed.read) if parsed is not None else current
+            )
+        self.messages = merged
+
+    def _is_own_message(self, message: MessageItem) -> bool:
+        """Si el mensaje lo escribió este usuario (no dispara la píldora)."""
+        return bool(self.current_alias) and message.author_alias == self.current_alias
+
+    def _conversation_from_dto(self, item: dict[str, Any]) -> ConversationItem | None:
+        """Resumen de la bandeja (§3.6) a item de la lista."""
+        if not item.get("id"):
+            return None
+        return ConversationItem(
+            id=str(item["id"]),
+            name=str(item.get("name") or "Conversación"),
+            initials=str(item.get("initials") or "CH"),
+            avatar_url=str(item.get("avatar_url") or ""),
+            preview=str(item.get("last_message_preview") or "Sin mensajes aún"),
+            last_message_at=self._format_time(str(item.get("last_message_at") or "")),
+            unread_count=self._int_value(item.get("unread_count")),
+            members_count=self._int_value(item.get("members_count")),
+            sort_key=str(item.get("last_message_at") or ""),
         )
-        return []
 
     @rx.event
     def handle_refresh_result(self, result: Any) -> list[rx.event.EventSpec]:
-        """Refresco silencioso del historial lanzado por el sondeo."""
+        """Resincroniza el historial tras reconectar o perder un canal."""
         status, body, request_id = parse_response(result)
         if request_id != self.selected_conversation_id:
             return []
         if status != 200:
             if status == 401:
-                self.poll_generation += 1
                 return [rx.redirect("/login")]
             return []
         parsed, next_created_at, next_id = self._parse_message_page(body)
@@ -1068,7 +1147,6 @@ class ConversationState(rx.State):
     def handle_read_result(self, result: Any) -> rx.event.EventSpec | list:
         status, _, _ = parse_response(result)
         if status == 401:
-            self.poll_generation += 1
             return rx.redirect("/login")
         # Tras marcar la lectura, la vista baja al último mensaje (o se
         # queda si el usuario estaba leyendo arriba).
@@ -1081,10 +1159,10 @@ class ConversationState(rx.State):
 
         Con `force` (primera carga, envío) baja en cuanto haya desbordamiento,
         reintentando hasta 4 s porque React puede pintar los mensajes después
-        del evento; en el sondeo solo baja si el usuario ya estaba cerca del
-        final, para no arrastrarle la vista mientras lee mensajes antiguos.
-        El resultado («scrolled»/«kept») decide si la píldora de mensajes
-        nuevos se queda o se limpia.
+        del evento; en los eventos en vivo solo baja si el usuario ya estaba
+        cerca del final, para no arrastrarle la vista mientras lee mensajes
+        antiguos. El resultado («scrolled»/«kept») decide si la píldora de
+        mensajes nuevos se queda o se limpia.
         """
         condition = "true" if force else "cerca"
         return rx.call_script(
@@ -1112,40 +1190,6 @@ class ConversationState(rx.State):
     def scroll_to_new_messages(self) -> rx.event.EventSpec:
         """Baja a los mensajes nuevos señalados por la píldora."""
         return self._scroll_script(True)
-
-    @rx.event
-    def handle_typing_ack(self, result: Any) -> list[rx.event.EventSpec]:
-        status, _, _ = parse_response(result)
-        if status == 401:
-            self.poll_generation += 1
-            return [rx.redirect("/login")]
-        return []
-
-    def _typing_pings(self, is_typing: bool) -> list[rx.event.EventSpec]:
-        """Señales de escritura con el throttle de Q96 (máximo 1 por segundo)."""
-        if not self.selected_conversation_id:
-            return []
-        now = time.monotonic()
-        if is_typing:
-            if now - self.last_typing_ping < 1.0:
-                return []
-            self.last_typing_ping = now
-            return [self._typing_call(True)]
-        if self.last_typing_ping == 0.0:
-            return []
-        self.last_typing_ping = 0.0
-        return [self._typing_call(False)]
-
-    def _typing_call(self, is_typing: bool) -> rx.event.EventSpec:
-        return rx.call_script(
-            fetch_script(
-                f"/api/conversations/{quote(self.selected_conversation_id, safe='')}/typing",
-                method="POST",
-                payload={"is_typing": is_typing},
-                request_id=self.selected_conversation_id,
-            ),
-            callback=ConversationState.handle_typing_ack,
-        )
 
     @rx.var
     def last_message_id(self) -> str:
@@ -1185,8 +1229,6 @@ class ConversationState(rx.State):
         ]
 
     def _select_and_load(self, conversation: ConversationItem) -> rx.event.EventSpec | list:
-        pings = self._typing_pings(False)
-        self.poll_generation += 1
         self.typing_names = []
         self.selected_conversation_id = conversation.id
         self.selected_conversation_name = conversation.name
@@ -1207,13 +1249,28 @@ class ConversationState(rx.State):
         self.is_loading_messages = True
         path = f"/api/conversations/{quote(conversation.id, safe='')}/messages?limit=50"
         return [
-            *pings,
-            ConversationState.poll_conversation(),
+            self._bridge_script(
+                f"setActiveConversation({json.dumps(conversation.id)})"
+            ),
             rx.call_script(
                 fetch_script(path, request_id=conversation.id),
                 callback=ConversationState.handle_messages_result,
             ),
         ]
+
+    @staticmethod
+    def _bridge_script(code: str) -> rx.event.EventSpec:
+        """Invoca una función del bridge JS sin romper la UI si no cargó.
+
+        El bridge vive en `assets/js/realtime-bridge.js` y se expone como
+        `window.ChatlyRealtime`; el script se evalúa como expresión, así que
+        la llamada va dentro de una IIFE que protege con `try`.
+        """
+        return rx.call_script(
+            "(function(){try{if(window.ChatlyRealtime){window.ChatlyRealtime."
+            + code
+            + ";}}catch(e){}})()"
+        )
 
     @staticmethod
     def _initials_from_name(name: str) -> str:
