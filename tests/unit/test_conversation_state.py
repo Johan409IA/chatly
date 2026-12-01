@@ -67,3 +67,36 @@ def test_parse_message_page_lee_la_confirmacion_de_lectura() -> None:
     assert items is not None
     assert items[0].read is True
     assert items[1].read is False
+
+
+def test_parse_message_page_extrae_cursor_de_paginacion() -> None:
+    """`next_cursor` (§8.1) se extrae como (cursor_created_at, cursor_id)."""
+    cuerpo = {
+        "items": [
+            {
+                "id": "m1",
+                "type": "text",
+                "content": "Hola",
+                "created_at": "2026-11-26T18:00:00Z",
+                "author": {"id": "u1", "alias": "keller"},
+            }
+        ],
+        "next_cursor": {
+            "id": "m0",
+            "created_at": "2026-11-26T17:59:00Z",
+        },
+    }
+
+    items, cursor_created_at, cursor_id = ConversationState._parse_message_page(cuerpo)
+
+    assert items is not None
+    assert cursor_id == "m0"
+    assert cursor_created_at == "2026-11-26T17:59:00Z"
+
+
+def test_handle_refresh_result_asigna_cursor_al_reemplazar() -> None:
+    """handle_refresh_result debe actualizar el cursor para que no desaparezca
+    el botón «Cargar mensajes anteriores» cuando el chat crece estando abierto."""
+    fuente = _RUTA_ESTADO.read_text(encoding="utf-8")
+    assert "self.cursor_id = next_id" in fuente
+    assert "self.cursor_created_at = next_created_at" in fuente

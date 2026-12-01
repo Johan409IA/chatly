@@ -725,7 +725,7 @@ class ConversationState(rx.State):
                 self.poll_generation += 1
                 return [rx.redirect("/login")]
             return []
-        parsed, _, _ = self._parse_message_page(body)
+        parsed, next_created_at, next_id = self._parse_message_page(body)
         if parsed is None:
             return []
         if len(self.messages) > len(parsed):
@@ -737,7 +737,12 @@ class ConversationState(rx.State):
                 *[message for message in parsed if message.id not in known],
             ]
         else:
+            # La lista se reemplaza por la página más reciente: el cursor debe
+            # seguirla. Si no, cuando el chat crece estando abierto el botón
+            # «Cargar mensajes anteriores» desaparece aunque haya historial.
             self.messages = parsed
+            self.cursor_created_at = next_created_at
+            self.cursor_id = next_id
         return self.mark_conversation_read()
 
     @rx.event
