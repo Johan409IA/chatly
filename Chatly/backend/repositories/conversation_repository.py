@@ -187,9 +187,7 @@ class ConversationRepository:
         items = [_summary(row) for row in rows]
         return ConversationList(items=items, total_unread=sum(item.unread_count for item in items))
 
-    async def get_summary(
-        self, actor_id: str, conversation_id: str
-    ) -> ConversationSummary | None:
+    async def get_summary(self, actor_id: str, conversation_id: str) -> ConversationSummary | None:
         """Resumen de una conversación visible para el actor (ingest Realtime).
 
         Devuelve `None` si la conversación no existe, el actor ya no es
@@ -816,13 +814,6 @@ class ConversationRepository:
             ).first()
             if membership is None:
                 raise NotFoundError("No perteneces a esta conversación.")
-            await session.execute(
-                text(
-                    "update public.miembros_conversacion "
-                    "set salido_en = now(), estado = 'left' where id = :membership_id"
-                ),
-                {"membership_id": membership.id},
-            )
             archived = False
             new_admin_id: UUID | None = None
             if membership.rol == "admin":
@@ -830,31 +821,28 @@ class ConversationRepository:
                     await session.execute(
                         text(
                             "select usuario_id from public.miembros_conversacion "
-                            "where conversacion_id = :conversation_id and salido_en is null "
+                            "where conversacion_id = :conversation_id "
+                            "and usuario_id <> :actor_id and salido_en is null "
                             "order by unido_en, id limit 1"
                         ),
-                        {"conversation_id": conversation},
+                        {"conversation_id": conversation, "actor_id": actor},
                     )
                 ).first()
-                if successor is not None:
-                    new_admin_id = successor.usuario_id
-                    await session.execute(
-                        text(
-                            "update public.miembros_conversacion set rol = 'admin' "
-                            "where conversacion_id = :conversation_id and usuario_id = :user_id "
-                            "and salido_en is null"
-                        ),
-                        {"conversation_id": conversation, "user_id": new_admin_id},
-                    )
-                else:
+                if successor is None:
+                    # Archivar antes de cerrar la última membresía: así la política
+                    # `conversaciones_update_admin` sigue validando al actor y el
+                    # trigger `trg_conversaciones_cerrar_encuestas` se ejecuta (Q63).
                     archived = True
                     await session.execute(
                         text(
                             "update public.conversaciones set archivada = true, "
-                            "archivada_en = now() where id = :conversation_id"
+                            "archivada_en = now(), administrador_id = null "
+                            "where id = :conversation_id"
                         ),
                         {"conversation_id": conversation},
                     )
+                else:
+                    new_admin_id = successor.usuario_id
             await self._insert_system_message(
                 session,
                 conversation,
@@ -864,6 +852,22 @@ class ConversationRepository:
                     "nuevo_admin_id": str(new_admin_id) if new_admin_id else None,
                 },
             )
+            await session.execute(
+                text(
+                    "update public.miembros_conversacion "
+                    "set salido_en = now(), estado = 'left' where id = :membership_id"
+                ),
+                {"membership_id": membership.id},
+            )
+            if new_admin_id is not None:
+                await session.execute(
+                    text(
+                        "update public.miembros_conversacion set rol = 'admin' "
+                        "where conversacion_id = :conversation_id and usuario_id = :user_id "
+                        "and salido_en is null"
+                    ),
+                    {"conversation_id": conversation, "user_id": new_admin_id},
+                )
             if mode == "hide":
                 await self._upsert_preference(session, conversation, actor, True)
         return LeaveResponse(archived=archived, new_admin_id=new_admin_id)

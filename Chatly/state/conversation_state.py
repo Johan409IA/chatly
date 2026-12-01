@@ -16,6 +16,11 @@ import reflex as rx
 from Chatly.state.api_client import fetch_script, parse_response
 
 _MAX_MESSAGE_LENGTH = 4000
+_POLL_QUESTION_MIN = 5
+_POLL_QUESTION_MAX = 200
+_POLL_OPTIONS_MIN = 2
+_POLL_OPTIONS_MAX = 5
+_POLL_OPTION_MAX = 80
 
 # Los siete emojis de reacción de V1 (Q12); `❤️` incluye el selector de
 # variación (U+2764 U+FE0F): debe enviarse exactamente igual que el backend.
@@ -60,6 +65,38 @@ class ReactionItem:
 
 
 @dataclass(frozen=True)
+class PollOptionItem:
+    """Opción de encuesta para renderizado en la card (§3.5)."""
+
+    id: str
+    text: str
+    votes: int = 0
+    percentage: int = 0
+    voted_by_me: bool = False
+    voter_ids: list[str] = field(default_factory=list)
+    voter_names: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class PollItem:
+    """Estado serializable de una encuesta en el historial (§3.5)."""
+
+    id: str = ""
+    message_id: str = ""
+    question: str = ""
+    status: str = "open"
+    created_by: str = ""
+    created_at: str = ""
+    closed_at: str = ""
+    total_votes: int = 0
+    options: list[PollOptionItem] = field(default_factory=list)
+    my_option_id: str = ""
+    can_edit: bool = False
+    can_close: bool = False
+    can_delete: bool = False
+
+
+@dataclass(frozen=True)
 class MessageItem:
     """Campos del mensaje necesarios para mostrar el historial."""
 
@@ -80,6 +117,8 @@ class MessageItem:
     edited: bool = False
     # Reacciones vigentes (§8.5): chips emoji + count bajo la burbuja.
     reactions: list[ReactionItem] = field(default_factory=list)
+    # Encuesta (§3.5): `None` cuando el mensaje es texto, sistema o eliminado.
+    poll: PollItem | None = None
 
 
 @dataclass(frozen=True)
@@ -153,6 +192,22 @@ class ConversationState(rx.State):
     # La carga inicial (y el envío) pegan la vista al último mensaje; los
     # eventos en vivo solo bajan si el usuario ya estaba cerca del final.
     force_scroll_next: bool = False
+    # Nombres de integrantes del chat abierto (para mostrar votantes, Q9).
+    member_names_by_id: dict[str, str] = {}
+    # Creación inline de encuestas (§8.7) y edición/cierre/borrado (§8.9–8.12).
+    is_poll_composer_open: bool = False
+    poll_question_draft: str = ""
+    poll_option_drafts: list[str] = ["", ""]
+    poll_form_error: str = ""
+    is_submitting_poll: bool = False
+    editing_poll_id: str = ""
+    edit_poll_question: str = ""
+    edit_poll_options: list[str] = []
+    edit_poll_error: str = ""
+    deleting_poll_id: str = ""
+    expanded_voters_option_id: str = ""
+    # Respaldo temporal para revertir voto optimista si el backend rechaza.
+    _pending_vote_backup: dict[str, PollItem] = {}
 
     @rx.var
     def filtered_conversations(self) -> list[ConversationItem]:
@@ -199,6 +254,40 @@ class ConversationState(rx.State):
     def current_initials(self) -> str:
         name = self.current_display_name.strip() or self.current_alias.strip()
         return "".join(part[0] for part in name.split()[:2]).upper() or "CH"
+
+    @rx.var
+    def poll_question_length(self) -> int:
+        return len(self.poll_question_draft)
+
+    @rx.var
+    def poll_options_count(self) -> int:
+        return len(self.poll_option_drafts)
+
+    @rx.var
+    def can_add_poll_option(self) -> bool:
+        return len(self.poll_option_drafts) < _POLL_OPTIONS_MAX
+
+    @rx.var
+    def can_remove_poll_option(self) -> bool:
+        return len(self.poll_option_drafts) > _POLL_OPTIONS_MIN
+
+    @rx.var
+    def can_submit_poll(self) -> bool:
+        return (
+            self.selected_conversation_id != ""
+            and not self.is_submitting_poll
+            and len(self.poll_question_draft.strip()) >= _POLL_QUESTION_MIN
+            and len(self.poll_option_drafts) >= _POLL_OPTIONS_MIN
+            and all(bool(opt.strip()) for opt in self.poll_option_drafts)
+        )
+
+    @rx.var
+    def can_add_edit_poll_option(self) -> bool:
+        return len(self.edit_poll_options) < _POLL_OPTIONS_MAX
+
+    @rx.var
+    def can_remove_edit_poll_option(self) -> bool:
+        return len(self.edit_poll_options) > _POLL_OPTIONS_MIN
 
     @rx.event
     def load_profile(self) -> rx.event.EventSpec:
@@ -342,6 +431,23 @@ class ConversationState(rx.State):
         self.reacting_message_id = ""
         self.new_message_ids = []
         self.new_messages_count = 0
+        self.member_names_by_id = {}
+        self._reset_poll_ui_state()
+
+    def _reset_poll_ui_state(self) -> None:
+        """Limpia formularios e interacciones de encuestas en curso."""
+        self.is_poll_composer_open = False
+        self.poll_question_draft = ""
+        self.poll_option_drafts = ["", ""]
+        self.poll_form_error = ""
+        self.is_submitting_poll = False
+        self.editing_poll_id = ""
+        self.edit_poll_question = ""
+        self.edit_poll_options = []
+        self.edit_poll_error = ""
+        self.deleting_poll_id = ""
+        self.expanded_voters_option_id = ""
+        self._pending_vote_backup = {}
 
     @rx.event
     def load_messages(self) -> rx.event.EventSpec | list:
@@ -394,6 +500,7 @@ class ConversationState(rx.State):
             return []
         # La página anterior llega ordenada ascendente y va delante de todo.
         self.messages = older + self.messages
+        self._refresh_poll_voter_names()
         self.cursor_created_at = next_created_at
         self.cursor_id = next_id
         return []
@@ -415,6 +522,7 @@ class ConversationState(rx.State):
             self.messages_error = "El servidor devolvió un historial de mensajes no válido."
             return []
         self.messages = parsed
+        self._refresh_poll_voter_names()
         self.cursor_created_at = next_created_at
         self.cursor_id = next_id
         # Un solo evento por callback: la lectura encadena el scroll
@@ -422,6 +530,23 @@ class ConversationState(rx.State):
         self.force_scroll_next = True
         self.new_message_ids = []
         self.new_messages_count = 0
+        self.member_names_by_id = {}
+        self._reset_poll_ui_state()
+
+    def _reset_poll_ui_state(self) -> None:
+        """Limpia formularios e interacciones de encuestas en curso."""
+        self.is_poll_composer_open = False
+        self.poll_question_draft = ""
+        self.poll_option_drafts = ["", ""]
+        self.poll_form_error = ""
+        self.is_submitting_poll = False
+        self.editing_poll_id = ""
+        self.edit_poll_question = ""
+        self.edit_poll_options = []
+        self.edit_poll_error = ""
+        self.deleting_poll_id = ""
+        self.expanded_voters_option_id = ""
+        self._pending_vote_backup = {}
         return self.mark_conversation_read()
 
     @staticmethod
@@ -448,7 +573,9 @@ class ConversationState(rx.State):
         return parsed, "", ""
 
     @staticmethod
-    def _message_from_dto(item: dict[str, Any]) -> MessageItem | None:
+    def _message_from_dto(
+        item: dict[str, Any], member_names: dict[str, str] | None = None
+    ) -> MessageItem | None:
         """Convierte un `Message` del contrato (§3.4) en item del historial."""
         author = item.get("author")
         if author is not None and not isinstance(author, dict):
@@ -481,6 +608,9 @@ class ConversationState(rx.State):
                 reply_preview = raw_preview
         read_info = item.get("read")
         read = bool(isinstance(read_info, dict) and read_info.get("all_read"))
+        parsed_poll = (
+            None if item.get("deleted") else ConversationState._poll_from_dto(poll, member_names)
+        )
         return MessageItem(
             id=str(item["id"]),
             author_id=str(author.get("id") or "") if author else "",
@@ -494,6 +624,60 @@ class ConversationState(rx.State):
             read=read,
             edited=bool(item.get("edited_at")),
             reactions=ConversationState._reactions_from_dto(item.get("reactions")),
+            poll=parsed_poll,
+        )
+
+    @staticmethod
+    def _poll_from_dto(raw: object, member_names: dict[str, str] | None = None) -> PollItem | None:
+        """Convierte `Poll` del contrato (§3.5) en `PollItem` con porcentajes."""
+        if not isinstance(raw, dict) or not raw.get("id"):
+            return None
+        raw_options = raw.get("options")
+        if not isinstance(raw_options, list):
+            raw_options = []
+        total_votes = 0
+        for opt in raw_options:
+            if isinstance(opt, dict):
+                total_votes += ConversationState._int_value(opt.get("votes"))
+        my_option_id = str(raw.get("my_option_id") or "")
+        names_map = member_names or {}
+        options: list[PollOptionItem] = []
+        for opt in raw_options:
+            if not isinstance(opt, dict) or not opt.get("id"):
+                continue
+            opt_id = str(opt["id"])
+            votes = ConversationState._int_value(opt.get("votes"))
+            percentage = round(votes * 100 / total_votes) if total_votes > 0 else 0
+            raw_voters = opt.get("voter_ids")
+            voter_ids = (
+                [str(uid) for uid in raw_voters if uid] if isinstance(raw_voters, list) else []
+            )
+            voter_names = [names_map.get(uid, "Participante") for uid in voter_ids]
+            options.append(
+                PollOptionItem(
+                    id=opt_id,
+                    text=str(opt.get("text") or ""),
+                    votes=votes,
+                    percentage=percentage,
+                    voted_by_me=bool(my_option_id and opt_id == my_option_id),
+                    voter_ids=voter_ids,
+                    voter_names=voter_names,
+                )
+            )
+        return PollItem(
+            id=str(raw["id"]),
+            message_id=str(raw.get("message_id") or ""),
+            question=str(raw.get("question") or ""),
+            status=str(raw.get("status") or "open"),
+            created_by=str(raw.get("created_by") or ""),
+            created_at=ConversationState._format_time(str(raw.get("created_at") or "")),
+            closed_at=ConversationState._format_time(str(raw.get("closed_at") or "")),
+            total_votes=total_votes,
+            options=options,
+            my_option_id=my_option_id,
+            can_edit=bool(raw.get("can_edit")),
+            can_close=bool(raw.get("can_close")),
+            can_delete=bool(raw.get("can_delete")),
         )
 
     @staticmethod
@@ -669,6 +853,7 @@ class ConversationState(rx.State):
                 content="Se eliminó un mensaje",
                 deleted=True,
                 reactions=[],
+                poll=None,
             )
             for message in self.messages
         ]
@@ -891,6 +1076,8 @@ class ConversationState(rx.State):
         self.reacting_message_id = ""
         self.new_message_ids = []
         self.new_messages_count = 0
+        self.member_names_by_id = {}
+        self._reset_poll_ui_state()
         return [
             self._bridge_script("setActiveConversation('')"),
             rx.call_script(
@@ -943,6 +1130,7 @@ class ConversationState(rx.State):
         # Un solo callback: primero suscribe el topic y luego carga historial.
         return [
             self._bridge_script(f"setActiveConversation({json.dumps(conversation_id)})"),
+            self.load_conversation_detail(),
             self.load_messages(),
         ]
 
@@ -1033,16 +1221,14 @@ class ConversationState(rx.State):
 
     def _upsert_live_message(self, dto: dict[str, Any], *, notify: bool = True) -> None:
         """Inserta o reemplaza un mensaje del historial abierto."""
-        message = self._message_from_dto(dto)
+        message = self._message_from_dto(dto, self.member_names_by_id)
         if message is None:
             return
         known = {item.id for item in self.messages}
         if message.id in known:
             # El DTO del ingest ya trae el estado vigente (editado, borrado,
             # reacciones y lectura): reemplazar es correcto.
-            self.messages = [
-                message if item.id == message.id else item for item in self.messages
-            ]
+            self.messages = [message if item.id == message.id else item for item in self.messages]
             return
         self.messages = [*self.messages, message]
         if notify and not self._is_own_message(message):
@@ -1052,17 +1238,13 @@ class ConversationState(rx.State):
     def _merge_read_states(self, items: list[Any]) -> None:
         """Actualiza ✓✓ de los mensajes visibles sin tocar el historial."""
         reads = {
-            str(item.get("id")): item
-            for item in items
-            if isinstance(item, dict) and item.get("id")
+            str(item.get("id")): item for item in items if isinstance(item, dict) and item.get("id")
         }
         merged: list[MessageItem] = []
         for current in self.messages:
             fresh = reads.get(current.id)
             parsed = self._message_from_dto(fresh) if isinstance(fresh, dict) else None
-            merged.append(
-                replace(current, read=parsed.read) if parsed is not None else current
-            )
+            merged.append(replace(current, read=parsed.read) if parsed is not None else current)
         self.messages = merged
 
     def _is_own_message(self, message: MessageItem) -> bool:
@@ -1120,6 +1302,7 @@ class ConversationState(rx.State):
             # avisa y las burbujas nuevas quedan resaltadas.
             self.new_message_ids = fresh
             self.new_messages_count = len(fresh)
+        self._refresh_poll_voter_names()
         return self.mark_conversation_read()
 
     @rx.event
@@ -1198,7 +1381,7 @@ class ConversationState(rx.State):
 
     def _replace_message(self, message_id: str, dto: dict[str, Any]) -> None:
         """Sustituye un mensaje del historial por el `Message` actualizado."""
-        message = self._message_from_dto(dto)
+        message = self._message_from_dto(dto, self.member_names_by_id)
         if message is None:
             return
         self.messages = [message if item.id == message_id else item for item in self.messages]
@@ -1246,17 +1429,472 @@ class ConversationState(rx.State):
         self.reacting_message_id = ""
         self.new_message_ids = []
         self.new_messages_count = 0
+        self.member_names_by_id = {}
+        self._reset_poll_ui_state()
         self.is_loading_messages = True
         path = f"/api/conversations/{quote(conversation.id, safe='')}/messages?limit=50"
         return [
-            self._bridge_script(
-                f"setActiveConversation({json.dumps(conversation.id)})"
-            ),
+            self._bridge_script(f"setActiveConversation({json.dumps(conversation.id)})"),
+            self.load_conversation_detail(),
             rx.call_script(
                 fetch_script(path, request_id=conversation.id),
                 callback=ConversationState.handle_messages_result,
             ),
         ]
+
+    # ------------------------------------------------------------------
+    # Encuestas y votaciones (§8.7–§8.12)
+    # ------------------------------------------------------------------
+
+    @rx.event
+    def load_conversation_detail(self) -> rx.event.EventSpec | list:
+        """Carga los integrantes del chat para mostrar nombres de votantes (Q9)."""
+        if not self.selected_conversation_id:
+            return []
+        path = f"/api/conversations/{quote(self.selected_conversation_id, safe='')}"
+        return rx.call_script(
+            fetch_script(path, request_id=self.selected_conversation_id),
+            callback=ConversationState.handle_conversation_detail_result,
+        )
+
+    @rx.event
+    def handle_conversation_detail_result(
+        self, result: Any
+    ) -> list[rx.event.EventSpec] | rx.event.EventSpec:
+        status, body, request_id = parse_response(result)
+        if request_id != self.selected_conversation_id or status != 200:
+            return []
+        members = body.get("members")
+        if not isinstance(members, list):
+            return []
+        names: dict[str, str] = {}
+        for entry in members:
+            if not isinstance(entry, dict):
+                continue
+            user = entry.get("user")
+            if not isinstance(user, dict) or not user.get("id"):
+                continue
+            display_name = str(user.get("display_name") or "").strip()
+            alias = str(user.get("alias") or "").strip()
+            label = display_name or (f"@{alias}" if alias else "Participante")
+            names[str(user["id"])] = label
+        self.member_names_by_id = names
+        self._refresh_poll_voter_names()
+        return []
+
+    @rx.event
+    def open_poll_composer(self) -> None:
+        """Abre el formulario inline para crear una encuesta (§8.7)."""
+        if not self.selected_conversation_id:
+            return
+        self.cancel_reply()
+        self.cancel_edit()
+        self.is_poll_composer_open = True
+        self.poll_question_draft = ""
+        self.poll_option_drafts = ["", ""]
+        self.poll_form_error = ""
+
+    @rx.event
+    def close_poll_composer(self) -> None:
+        """Cierra el formulario inline de creación de encuesta."""
+        self.is_poll_composer_open = False
+        self.poll_question_draft = ""
+        self.poll_option_drafts = ["", ""]
+        self.poll_form_error = ""
+
+    @rx.event
+    def set_poll_question_draft(self, value: str) -> None:
+        self.poll_question_draft = value
+        self.poll_form_error = ""
+
+    @rx.event
+    def set_poll_option_draft(self, index: int, value: str) -> None:
+        if 0 <= index < len(self.poll_option_drafts):
+            updated = list(self.poll_option_drafts)
+            updated[index] = value
+            self.poll_option_drafts = updated
+            self.poll_form_error = ""
+
+    @rx.event
+    def add_poll_option(self) -> None:
+        if len(self.poll_option_drafts) < _POLL_OPTIONS_MAX:
+            self.poll_option_drafts = [*self.poll_option_drafts, ""]
+            self.poll_form_error = ""
+
+    @rx.event
+    def remove_poll_option(self, index: int) -> None:
+        if len(self.poll_option_drafts) > _POLL_OPTIONS_MIN and 0 <= index < len(
+            self.poll_option_drafts
+        ):
+            self.poll_option_drafts = [
+                opt for idx, opt in enumerate(self.poll_option_drafts) if idx != index
+            ]
+            self.poll_form_error = ""
+
+    @rx.event
+    def create_poll(self, _form_data: dict | None = None) -> rx.event.EventSpec | list:
+        """Envía `POST /api/conversations/{id}/polls` (§8.7)."""
+        if not self.selected_conversation_id or self.is_submitting_poll:
+            return []
+        error = self._validate_poll_draft(self.poll_question_draft, self.poll_option_drafts)
+        if error:
+            self.poll_form_error = error
+            return []
+        clean_question = self.poll_question_draft.strip()
+        clean_options = [opt.strip() for opt in self.poll_option_drafts]
+        self.is_submitting_poll = True
+        self.poll_form_error = ""
+        return rx.call_script(
+            fetch_script(
+                f"/api/conversations/{quote(self.selected_conversation_id, safe='')}/polls",
+                method="POST",
+                payload={"question": clean_question, "options": clean_options},
+                request_id=self.selected_conversation_id,
+            ),
+            callback=ConversationState.handle_create_poll_result,
+        )
+
+    @rx.event
+    def handle_create_poll_result(
+        self, result: Any
+    ) -> list[rx.event.EventSpec] | rx.event.EventSpec:
+        status, body, request_id = parse_response(result)
+        self.is_submitting_poll = False
+        if request_id != self.selected_conversation_id:
+            return []
+        if status != 201:
+            self.poll_form_error = self._error_message(
+                body if isinstance(body, dict) else {}, status
+            )
+            if status == 401:
+                return rx.redirect("/login")
+            return []
+        self.close_poll_composer()
+        message_dto = body.get("message") if isinstance(body, dict) else None
+        if isinstance(message_dto, dict) and message_dto.get("id"):
+            self._upsert_live_message(message_dto, notify=False)
+            self.force_scroll_next = True
+            return self.mark_conversation_read()
+        return self.load_messages()
+
+    @rx.event
+    def toggle_poll_voters(self, option_id: str) -> None:
+        """Expande o contrae la lista de votantes de una opción (Q9)."""
+        if not option_id:
+            return
+        self.expanded_voters_option_id = (
+            "" if self.expanded_voters_option_id == option_id else option_id
+        )
+
+    @rx.event
+    def vote_poll(self, poll_id: str, option_id: str) -> rx.event.EventSpec | list:
+        """Emite o cambia el voto con actualización optimista (§8.12, Q23/Q69)."""
+        if not poll_id or not option_id or self.is_sending:
+            return []
+        current_poll = self._find_poll(poll_id)
+        if current_poll is None or current_poll.status != "open":
+            return []
+        if current_poll.my_option_id == option_id:
+            return []
+
+        self._pending_vote_backup = {**self._pending_vote_backup, poll_id: current_poll}
+        self._apply_poll_to_messages(poll_id, self._optimistic_vote_poll(current_poll, option_id))
+        self.is_sending = True
+        self.messages_error = ""
+        return rx.call_script(
+            fetch_script(
+                f"/api/polls/{quote(poll_id, safe='')}/vote",
+                method="PUT",
+                payload={"option_id": option_id},
+                request_id=poll_id,
+            ),
+            callback=ConversationState.handle_vote_poll_result,
+        )
+
+    @rx.event
+    def handle_vote_poll_result(self, result: Any) -> list[rx.event.EventSpec] | rx.event.EventSpec:
+        status, body, request_id = parse_response(result)
+        self.is_sending = False
+        backup = self._pending_vote_backup.pop(request_id, None)
+        if status != 200:
+            if backup is not None:
+                self._apply_poll_to_messages(request_id, backup)
+            self.messages_error = self._error_message(
+                body if isinstance(body, dict) else {}, status
+            )
+            if status == 401:
+                return rx.redirect("/login")
+            return []
+        parsed = self._poll_from_dto(body, self.member_names_by_id)
+        if parsed is not None:
+            self._apply_poll_to_messages(parsed.id, parsed)
+        return []
+
+    @rx.event
+    def start_edit_poll(self, poll_id: str) -> None:
+        """Entra en modo edición inline de pregunta y opciones antes de votos (§8.9)."""
+        poll = self._find_poll(poll_id)
+        if poll is None or not poll.can_edit:
+            return
+        self.editing_poll_id = poll.id
+        self.edit_poll_question = poll.question
+        self.edit_poll_options = [opt.text for opt in poll.options] or ["", ""]
+        self.edit_poll_error = ""
+        self.deleting_poll_id = ""
+
+    @rx.event
+    def cancel_edit_poll(self) -> None:
+        self.editing_poll_id = ""
+        self.edit_poll_question = ""
+        self.edit_poll_options = []
+        self.edit_poll_error = ""
+
+    @rx.event
+    def set_edit_poll_question(self, value: str) -> None:
+        self.edit_poll_question = value
+        self.edit_poll_error = ""
+
+    @rx.event
+    def set_edit_poll_option(self, index: int, value: str) -> None:
+        if 0 <= index < len(self.edit_poll_options):
+            updated = list(self.edit_poll_options)
+            updated[index] = value
+            self.edit_poll_options = updated
+            self.edit_poll_error = ""
+
+    @rx.event
+    def add_edit_poll_option(self) -> None:
+        if len(self.edit_poll_options) < _POLL_OPTIONS_MAX:
+            self.edit_poll_options = [*self.edit_poll_options, ""]
+            self.edit_poll_error = ""
+
+    @rx.event
+    def remove_edit_poll_option(self, index: int) -> None:
+        if len(self.edit_poll_options) > _POLL_OPTIONS_MIN and 0 <= index < len(
+            self.edit_poll_options
+        ):
+            self.edit_poll_options = [
+                opt for idx, opt in enumerate(self.edit_poll_options) if idx != index
+            ]
+            self.edit_poll_error = ""
+
+    @rx.event
+    def submit_edit_poll(self, _form_data: dict | None = None) -> rx.event.EventSpec | list:
+        """Guarda cambios de pregunta/opciones (`PATCH /api/polls/{id}`, §8.9)."""
+        poll_id = self.editing_poll_id
+        if not poll_id or self.is_sending:
+            return []
+        error = self._validate_poll_draft(self.edit_poll_question, self.edit_poll_options)
+        if error:
+            self.edit_poll_error = error
+            return []
+        self.is_sending = True
+        self.edit_poll_error = ""
+        return rx.call_script(
+            fetch_script(
+                f"/api/polls/{quote(poll_id, safe='')}",
+                method="PATCH",
+                payload={
+                    "question": self.edit_poll_question.strip(),
+                    "options": [opt.strip() for opt in self.edit_poll_options],
+                },
+                request_id=poll_id,
+            ),
+            callback=ConversationState.handle_edit_poll_result,
+        )
+
+    @rx.event
+    def handle_edit_poll_result(self, result: Any) -> list[rx.event.EventSpec] | rx.event.EventSpec:
+        status, body, request_id = parse_response(result)
+        self.is_sending = False
+        if request_id != self.editing_poll_id:
+            return []
+        if status != 200:
+            self.edit_poll_error = self._error_message(
+                body if isinstance(body, dict) else {}, status
+            )
+            if status == 401:
+                return rx.redirect("/login")
+            return []
+        self.cancel_edit_poll()
+        parsed = self._poll_from_dto(body, self.member_names_by_id)
+        if parsed is not None:
+            self._apply_poll_to_messages(parsed.id, parsed)
+        return []
+
+    @rx.event
+    def close_poll(self, poll_id: str) -> rx.event.EventSpec | list:
+        """Cierra la encuesta definitivamente (`POST /api/polls/{id}/close`, §8.10)."""
+        if not poll_id or self.is_sending:
+            return []
+        self.is_sending = True
+        self.messages_error = ""
+        return rx.call_script(
+            fetch_script(
+                f"/api/polls/{quote(poll_id, safe='')}/close",
+                method="POST",
+                request_id=poll_id,
+            ),
+            callback=ConversationState.handle_close_poll_result,
+        )
+
+    @rx.event
+    def handle_close_poll_result(
+        self, result: Any
+    ) -> list[rx.event.EventSpec] | rx.event.EventSpec:
+        status, body, _ = parse_response(result)
+        self.is_sending = False
+        if status != 200:
+            self.messages_error = self._error_message(
+                body if isinstance(body, dict) else {}, status
+            )
+            if status == 401:
+                return rx.redirect("/login")
+            return []
+        parsed = self._poll_from_dto(body, self.member_names_by_id)
+        if parsed is not None:
+            self._apply_poll_to_messages(parsed.id, parsed)
+        return []
+
+    @rx.event
+    def ask_delete_poll(self, poll_id: str) -> None:
+        self.deleting_poll_id = poll_id
+        self.editing_poll_id = ""
+
+    @rx.event
+    def cancel_delete_poll(self) -> None:
+        self.deleting_poll_id = ""
+
+    @rx.event
+    def confirm_delete_poll(self) -> rx.event.EventSpec | list:
+        """Elimina lógicamente una encuesta sin votos (`DELETE /api/polls/{id}`, §8.11)."""
+        poll_id = self.deleting_poll_id
+        if not poll_id or self.is_sending:
+            return []
+        self.is_sending = True
+        self.messages_error = ""
+        return rx.call_script(
+            fetch_script(
+                f"/api/polls/{quote(poll_id, safe='')}",
+                method="DELETE",
+                request_id=poll_id,
+            ),
+            callback=ConversationState.handle_delete_poll_result,
+        )
+
+    @rx.event
+    def handle_delete_poll_result(self, result: Any) -> list[rx.event.EventSpec]:
+        status, body, request_id = parse_response(result)
+        self.is_sending = False
+        if request_id != self.deleting_poll_id:
+            return []
+        self.deleting_poll_id = ""
+        if status != 204:
+            self.messages_error = self._error_message(
+                body if isinstance(body, dict) else {}, status
+            )
+            if status == 401:
+                return [rx.redirect("/login")]
+            return []
+        self.messages = [
+            item
+            if not (item.poll is not None and item.poll.id == request_id)
+            else replace(
+                item,
+                content="Se eliminó un mensaje",
+                deleted=True,
+                reactions=[],
+                poll=None,
+            )
+            for item in self.messages
+        ]
+        return []
+
+    @staticmethod
+    def _validate_poll_draft(question: str, options: list[str]) -> str:
+        """Validación en español compartida entre creación y edición (Q88)."""
+        clean_question = question.strip()
+        if not _POLL_QUESTION_MIN <= len(clean_question) <= _POLL_QUESTION_MAX:
+            return (
+                f"La pregunta debe tener entre {_POLL_QUESTION_MIN} y "
+                f"{_POLL_QUESTION_MAX} caracteres."
+            )
+        if not _POLL_OPTIONS_MIN <= len(options) <= _POLL_OPTIONS_MAX:
+            return (
+                f"La encuesta debe tener entre {_POLL_OPTIONS_MIN} y {_POLL_OPTIONS_MAX} opciones."
+            )
+        seen: set[str] = set()
+        for option in options:
+            clean_opt = option.strip()
+            if not _POLL_OPTION_MAX >= len(clean_opt) >= 1:
+                return f"Cada opción debe tener entre 1 y {_POLL_OPTION_MAX} caracteres."
+            key = clean_opt.casefold()
+            if key in seen:
+                return "No puedes repetir opciones en la misma encuesta."
+            seen.add(key)
+        return ""
+
+    def _find_poll(self, poll_id: str) -> PollItem | None:
+        for item in self.messages:
+            if item.poll is not None and item.poll.id == poll_id:
+                return item.poll
+        return None
+
+    def _apply_poll_to_messages(self, poll_id: str, poll: PollItem) -> None:
+        self.messages = [
+            item
+            if not (item.poll is not None and item.poll.id == poll_id)
+            else replace(item, content=poll.question, poll=poll)
+            for item in self.messages
+        ]
+
+    def _optimistic_vote_poll(self, poll: PollItem, option_id: str) -> PollItem:
+        previous_id = poll.my_option_id
+        new_total = poll.total_votes + (0 if previous_id else 1)
+        updated_options: list[PollOptionItem] = []
+        for opt in poll.options:
+            votes = opt.votes
+            if opt.id == previous_id and votes > 0:
+                votes -= 1
+            if opt.id == option_id:
+                votes += 1
+            pct = round(votes * 100 / new_total) if new_total > 0 else 0
+            updated_options.append(
+                replace(
+                    opt,
+                    votes=votes,
+                    percentage=pct,
+                    voted_by_me=(opt.id == option_id),
+                )
+            )
+        return replace(
+            poll,
+            options=updated_options,
+            total_votes=new_total,
+            my_option_id=option_id,
+            can_edit=False,
+            can_delete=False,
+        )
+
+    def _refresh_poll_voter_names(self) -> None:
+        """Actualiza los nombres de votantes en las encuestas cargadas."""
+        if not self.member_names_by_id:
+            return
+        names_map = self.member_names_by_id
+        updated_messages: list[MessageItem] = []
+        for item in self.messages:
+            if item.poll is None:
+                updated_messages.append(item)
+                continue
+            updated_options = [
+                replace(
+                    opt,
+                    voter_names=[names_map.get(uid, "Participante") for uid in opt.voter_ids],
+                )
+                for opt in item.poll.options
+            ]
+            updated_messages.append(replace(item, poll=replace(item.poll, options=updated_options)))
+        self.messages = updated_messages
 
     @staticmethod
     def _bridge_script(code: str) -> rx.event.EventSpec:

@@ -440,22 +440,22 @@ Se conserva el calendario base y la fecha de entrega. La funcionalidad social se
 
 ### Tareas
 
-- [ ] Crear `encuestas`, `opciones_encuesta` y `votos_encuesta`.
-- [ ] Relacionar cada encuesta con un mensaje de tipo `poll` en la conversación.
-- [ ] Validar pregunta de 5–200 caracteres y opciones de 1–80 caracteres.
-- [ ] Restringir encuestas a 2–5 opciones distintas (normalizadas sin distinguir mayúsculas/minúsculas).
-- [ ] Permitir crear encuesta a cualquier miembro activo.
-- [ ] Permitir editarla únicamente a su creador antes del primer voto.
-- [ ] Bloquear opciones y pregunta después del primer voto.
-- [ ] Implementar un voto vigente por usuario/encuesta mediante restricción única.
-- [ ] Permitir cambiar el voto mientras la encuesta esté abierta y conservar el cambio en auditoría.
-- [ ] Mostrar conteo, barras y quién votó cada opción.
-- [ ] Implementar actualización de resultados en tiempo real.
-- [ ] Permitir cerrar al creador; si el creador ya no pertenece al grupo, permitir cerrar al administrador actual.
-- [ ] Cerrar encuestas automáticamente cuando se archive el grupo.
-- [ ] Conservar votos aunque el participante abandone el grupo.
-- [ ] Implementar eliminación lógica de encuesta solo antes del primer voto.
-- [ ] Crear pruebas de duplicados, cambios de voto, cierre, salida de creador y archivo de grupo.
+- [x] Crear `encuestas`, `opciones_encuesta` y `votos_encuesta`. <!-- migración 0009_encuestas -->
+- [x] Relacionar cada encuesta con un mensaje de tipo `poll` en la conversación. <!-- fk_encuestas_mensaje + create_poll en PollRepository -->
+- [x] Validar pregunta de 5–200 caracteres y opciones de 1–80 caracteres. <!-- checks en BD + schemas/polls.py -->
+- [x] Restringir encuestas a 2–5 opciones distintas (normalizadas sin distinguir mayúsculas/minúsculas). <!-- uq_opciones_encuesta_texto + normalize_poll_options -->
+- [x] Permitir crear encuesta a cualquier miembro activo. <!-- POST /api/conversations/{id}/polls -->
+- [x] Permitir editarla únicamente a su creador antes del primer voto. <!-- PATCH /api/polls/{id} + RLS antes de votos -->
+- [x] Bloquear opciones y pregunta después del primer voto. <!-- poll_locked 422 + RLS opciones_update/delete_antes_de_votos -->
+- [x] Implementar un voto vigente por usuario/encuesta mediante restricción única. <!-- uq_votos_encuesta_usuario + PUT /api/polls/{id}/vote -->
+- [x] Permitir cambiar el voto mientras la encuesta esté abierta y conservar el cambio en auditoría. <!-- upsert + registros_auditoria -->
+- [x] Mostrar conteo, barras y quién votó cada opción. <!-- PollCard + desplegable de votantes -->
+- [x] Implementar actualización de resultados en tiempo real. <!-- publicación supabase_realtime + bridge poll/poll_option/poll_vote -->
+- [x] Permitir cerrar al creador; si el creador ya no pertenece al grupo, permitir cerrar al administrador actual. <!-- POST /api/polls/{id}/close -->
+- [x] Cerrar encuestas automáticamente cuando se archive el grupo. <!-- trigger trg_conversaciones_cerrar_encuestas -->
+- [x] Conservar votos aunque el participante abandone el grupo. <!-- RLS votos_select_por_periodo + PollRepository -->
+- [x] Implementar eliminación lógica de encuesta solo antes del primer voto. <!-- DELETE /api/polls/{id} + poll_has_votes 422 -->
+- [x] Crear pruebas de duplicados, cambios de voto, cierre, salida de creador y archivo de grupo. <!-- test_poll_api.py + test_encuestas_iteracion7.py; E2E UI pendiente -->
 
 ### Entregables
 

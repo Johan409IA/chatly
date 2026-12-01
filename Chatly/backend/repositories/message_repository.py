@@ -34,6 +34,7 @@ from Chatly.backend.core.errors import (
     ValidationError,
 )
 from Chatly.backend.database.session import actor_transaction
+from Chatly.backend.repositories.poll_repository import load_polls_for_messages
 from Chatly.backend.schemas.chat import (
     Message,
     MessageAuthor,
@@ -325,7 +326,11 @@ def _reply_preview(row) -> ReplyPreview | None:
     return ReplyPreview(id=row.respuesta_id, author_alias=row.respuesta_alias, preview=preview)
 
 
-def _build_message(row, reactions: list[ReactionSummary] | None = None) -> Message:
+def _build_message(
+    row,
+    reactions: list[ReactionSummary] | None = None,
+    poll: dict | None = None,
+) -> Message:
     """Convierte una fila del historial al DTO `Message` (§3.4)."""
     author = None
     if row.autor_id is not None:
@@ -360,6 +365,7 @@ def _build_message(row, reactions: list[ReactionSummary] | None = None) -> Messa
         read=read,
         system_event=row.evento_sistema,
         system_data=row.datos_evento,
+        poll=None if deleted else poll,
         created_at=row.creado_en,
     )
 
@@ -417,11 +423,12 @@ class MessageRepository:
                     },
                 )
             ).all()
-            reactions = await self._reactions_by_message(
-                session, [row.id for row in rows], actor
-            )
+            reactions = await self._reactions_by_message(session, [row.id for row in rows], actor)
+            poll_message_ids = [row.id for row in rows if row.tipo == "poll" and not row.eliminado]
+            polls = await load_polls_for_messages(session, actor, poll_message_ids)
         items = [
-            _build_message(row, reactions.get(row.id, [])) for row in reversed(rows)
+            _build_message(row, reactions.get(row.id, []), polls.get(row.id))
+            for row in reversed(rows)
         ]
         next_cursor = None
         if len(rows) == page_size and rows:
@@ -759,6 +766,32 @@ class MessageRepository:
             if row.autor_id != actor:
                 raise ForbiddenError("Solo el autor puede eliminar este mensaje.")
             await self._require_active_membership(session, actor, row.conversacion_id)
+            if row.tipo == "poll":
+                votes = (
+                    await session.execute(
+                        text(
+                            "select count(*) "
+                            "from public.votos_encuesta v "
+                            "join public.encuestas e on e.id = v.encuesta_id "
+                            "where e.mensaje_id = :message_id"
+                        ),
+                        {"message_id": message},
+                    )
+                ).scalar_one()
+                if int(votes) > 0:
+                    raise DomainError(
+                        ErrorCode.POLL_HAS_VOTES,
+                        "No puedes eliminar una encuesta que ya tiene votos.",
+                        status_code=422,
+                    )
+                await session.execute(
+                    text(
+                        "update public.encuestas "
+                        "set eliminado_en = now(), actualizado_en = now() "
+                        "where mensaje_id = :message_id and eliminado_en is null"
+                    ),
+                    {"message_id": message},
+                )
             await session.execute(
                 _SOFT_DELETE_MESSAGE_SQL,
                 {"message_id": message, "actor_id": actor},
@@ -802,9 +835,7 @@ class MessageRepository:
 
     async def _load_message_state(self, session, message_id: UUID, *, allow_deleted: bool = False):
         """Carga el estado mínimo del mensaje o lanza 404 si no es visible."""
-        row = (
-            await session.execute(_MESSAGE_STATE_SQL, {"message_id": message_id})
-        ).first()
+        row = (await session.execute(_MESSAGE_STATE_SQL, {"message_id": message_id})).first()
         if row is None or (row.eliminado_en is not None and not allow_deleted):
             raise NotFoundError("El mensaje no está disponible.")
         return row
@@ -848,7 +879,11 @@ class MessageRepository:
     async def _build_message_with_reactions(self, session, row, actor: UUID) -> Message:
         """Construye un `Message` con las reacciones vigentes del actor."""
         reactions = await self._reactions_by_message(session, [row.id], actor)
-        return _build_message(row, reactions.get(row.id, []))
+        poll = None
+        if row.tipo == "poll" and not row.eliminado:
+            polls = await load_polls_for_messages(session, actor, [row.id])
+            poll = polls.get(row.id)
+        return _build_message(row, reactions.get(row.id, []), poll)
 
     # ------------------------------------------------------------------
     # Realtime ingest (§9.2 de realtime-events.md)
@@ -911,9 +946,7 @@ class MessageRepository:
         if sql is None:
             return None
         async with actor_transaction(UUID(actor_id)) as session:
-            row = (
-                await session.execute(sql, {"entity_id": UUID(entity_id)})
-            ).first()
+            row = (await session.execute(sql, {"entity_id": UUID(entity_id)})).first()
         if row is None:
             return None
         return row.conversacion_id, row.mensaje_id
@@ -966,7 +999,11 @@ class MessageRepository:
         if actor_id is None:
             return _build_message(row)
         reactions = await self._reactions_by_message(session, [row.id], actor_id)
-        return _build_message(row, reactions.get(row.id, []))
+        poll = None
+        if row.tipo == "poll" and not row.eliminado:
+            polls = await load_polls_for_messages(session, actor_id, [row.id])
+            poll = polls.get(row.id)
+        return _build_message(row, reactions.get(row.id, []), poll)
 
     @staticmethod
     def _translate_integrity(exc: IntegrityError) -> DomainError:

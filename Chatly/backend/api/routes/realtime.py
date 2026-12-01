@@ -37,9 +37,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["realtime"])
 
-_MESSAGE_KINDS = frozenset(
-    {"message", "reaction", "poll", "poll_option", "poll_vote"}
-)
+_MESSAGE_KINDS = frozenset({"message", "reaction", "poll", "poll_option", "poll_vote"})
 
 
 @router.post("/api/realtime/register", status_code=204)
@@ -80,9 +78,7 @@ async def ingest(
         conversation_id, message_id = resolved
         if hint_conversation and str(conversation_id) != hint_conversation:
             return Response(status_code=204)
-        message = await messages.get_recent_message(
-            actor_id, str(conversation_id), str(message_id)
-        )
+        message = await messages.get_recent_message(actor_id, str(conversation_id), str(message_id))
         if message is None:
             return Response(status_code=204)
         summary = await conversations.get_summary(actor_id, str(conversation_id))
@@ -116,9 +112,7 @@ async def ingest(
         }
         if body.kind == "membership":
             recent = await messages.recent_messages(actor_id, conversation_id)
-            update["messages"] = [
-                message.model_dump(mode="json") for message in recent
-            ]
+            update["messages"] = [message.model_dump(mode="json") for message in recent]
 
     await push_conversation_update(actor_id, update)
     return JSONResponse(IngestResponse().model_dump(), status_code=202)
@@ -166,9 +160,7 @@ async def typing_report(
     summary = await conversations.get_summary(actor_id, conversation_id)
     if summary is None:
         return Response(status_code=204)
-    names = await conversations.member_display_names(
-        actor_id, conversation_id, body.user_ids
-    )
+    names = await conversations.member_display_names(actor_id, conversation_id, body.user_ids)
     await push_conversation_update(
         actor_id,
         {
