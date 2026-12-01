@@ -3,9 +3,11 @@
 import reflex as rx
 
 from Chatly.state.conversation_state import (
+    _REACTION_EMOJIS,
     ConversationItem,
     ConversationState,
     MessageItem,
+    ReactionItem,
     UserItem,
 )
 from Chatly.state.session_state import SessionState
@@ -471,8 +473,170 @@ def _conversation_list() -> rx.Component:
     )
 
 
+def _reaction_chip(message_id: str, reaction: ReactionItem) -> rx.Component:
+    """Chip de reacción (§3.4.1): emoji + count; el propio va resaltado."""
+    return rx.button(
+        reaction.emoji,
+        rx.cond(
+            reaction.count > 1,
+            rx.text(reaction.count, class_name="chatly-chat__reaction-count"),
+            rx.fragment(),
+        ),
+        class_name=rx.cond(
+            reaction.reacted_by_me,
+            "chatly-chat__reaction-chip chatly-chat__reaction-chip--mine",
+            "chatly-chat__reaction-chip",
+        ),
+        on_click=ConversationState.toggle_reaction(message_id, reaction.emoji),
+        variant="ghost",
+        type="button",
+        aria_label="Reaccionar",
+    )
+
+
+def _reaction_picker(message: MessageItem) -> rx.Component:
+    """Selector con los siete emojis de V1 (Q12), en línea sobre la burbuja."""
+    return rx.hstack(
+        *[
+            rx.button(
+                emoji,
+                on_click=ConversationState.toggle_reaction(message.id, emoji),
+                class_name="chatly-chat__reaction-option",
+                variant="ghost",
+                type="button",
+                aria_label=f"Reaccionar con {emoji}",
+            )
+            for emoji in _REACTION_EMOJIS
+        ],
+        rx.button(
+            rx.icon("x", size=13),
+            on_click=ConversationState.close_reactions,
+            class_name="chatly-chat__reaction-option chatly-chat__reaction-option--close",
+            variant="ghost",
+            type="button",
+            aria_label="Cerrar reacciones",
+        ),
+        class_name="chatly-chat__reaction-picker",
+        spacing="1",
+        align="center",
+    )
+
+
+def _delete_confirm(message_id: str) -> rx.Component:
+    """Confirmación inline del borrado lógico (Q31, Q85)."""
+    return rx.hstack(
+        rx.text("¿Eliminar este mensaje?", class_name="chatly-chat__delete-label"),
+        rx.button(
+            "Eliminar",
+            on_click=ConversationState.confirm_delete,
+            class_name="chatly-chat__delete-accept",
+            variant="solid",
+            size="1",
+            type="button",
+        ),
+        rx.button(
+            "Cancelar",
+            on_click=ConversationState.cancel_delete,
+            class_name="chatly-chat__delete-cancel",
+            variant="ghost",
+            size="1",
+            type="button",
+        ),
+        class_name="chatly-chat__delete-confirm",
+        spacing="2",
+        align="center",
+    )
+
+
+def _message_actions(message: MessageItem, is_own: rx.Var[bool]) -> rx.Component:
+    """Fila de acciones en hover (Iteración 5): reaccionar, responder,
+    editar y eliminar; editar/eliminar solo para el autor (Q11, Q84)."""
+    is_text = message.message_type == "text"
+    accepts_actions = is_text | (message.message_type == "poll")
+    return rx.hstack(
+        rx.cond(
+            accepts_actions,
+            rx.tooltip(
+                rx.button(
+                    rx.icon("smile_plus", size=15),
+                    on_click=ConversationState.open_reactions(message.id),
+                    class_name="chatly-chat__message-action",
+                    variant="ghost",
+                    type="button",
+                    aria_label="Reaccionar a este mensaje",
+                ),
+                content="Reaccionar",
+            ),
+            rx.fragment(),
+        ),
+        rx.cond(
+            is_text,
+            rx.tooltip(
+                rx.button(
+                    rx.icon("corner_up_left", size=15),
+                    on_click=ConversationState.start_reply(
+                        message.id, message.author_alias, message.content
+                    ),
+                    class_name="chatly-chat__message-action",
+                    variant="ghost",
+                    type="button",
+                    aria_label="Responder a este mensaje",
+                ),
+                content="Responder",
+            ),
+            rx.fragment(),
+        ),
+        rx.cond(
+            is_own & is_text,
+            rx.tooltip(
+                rx.button(
+                    rx.icon("square_pen", size=15),
+                    on_click=ConversationState.start_edit(message.id, message.content),
+                    class_name="chatly-chat__message-action",
+                    variant="ghost",
+                    type="button",
+                    aria_label="Editar este mensaje",
+                ),
+                content="Editar",
+            ),
+            rx.fragment(),
+        ),
+        rx.cond(
+            is_own & accepts_actions,
+            rx.tooltip(
+                rx.button(
+                    rx.icon("trash_2", size=15),
+                    on_click=ConversationState.ask_delete(message.id),
+                    class_name="chatly-chat__message-action",
+                    variant="ghost",
+                    type="button",
+                    aria_label="Eliminar este mensaje",
+                ),
+                content="Eliminar",
+            ),
+            rx.fragment(),
+        ),
+        spacing="1",
+        align="center",
+    )
+
+
 def _message(message: MessageItem) -> rx.Component:
     is_own_message = message.author_id == SessionState.actor_id
+    bubble_class = rx.cond(
+        is_own_message,
+        "chatly-chat__message-bubble chatly-chat__message-bubble--own",
+        "chatly-chat__message-bubble",
+    )
+    row_class = rx.cond(
+        message.message_type == "system",
+        "chatly-chat__message-row chatly-chat__message-row--system",
+        rx.cond(
+            is_own_message,
+            "chatly-chat__message-row chatly-chat__message-row--own",
+            "chatly-chat__message-row",
+        ),
+    )
     return rx.hstack(
         rx.cond(
             message.message_type == "system",
@@ -513,6 +677,11 @@ def _message(message: MessageItem) -> rx.Component:
                 ),
                 rx.text(message.content, class_name="chatly-chat__message-content"),
                 rx.hstack(
+                    rx.cond(
+                        message.edited & ~message.deleted,
+                        rx.text("editado", class_name="chatly-chat__message-edited"),
+                        rx.fragment(),
+                    ),
                     rx.text(message.created_at, class_name="chatly-chat__message-time"),
                     rx.cond(
                         is_own_message,
@@ -534,40 +703,44 @@ def _message(message: MessageItem) -> rx.Component:
                     spacing="1",
                     align="center",
                 ),
+                rx.cond(
+                    message.reactions.length() > 0,
+                    rx.hstack(
+                        rx.foreach(
+                            message.reactions,
+                            lambda reaction: _reaction_chip(message.id, reaction),
+                        ),
+                        spacing="1",
+                        wrap="wrap",
+                    ),
+                    rx.fragment(),
+                ),
                 class_name=rx.cond(
-                    is_own_message,
-                    "chatly-chat__message-bubble chatly-chat__message-bubble--own",
-                    "chatly-chat__message-bubble",
+                    message.deleted,
+                    bubble_class + " chatly-chat__message-bubble--deleted",
+                    bubble_class,
                 ),
                 align=rx.cond(is_own_message, "end", "start"),
                 spacing="1",
             ),
         ),
         rx.cond(
-            (message.message_type == "text") & (~message.deleted),
-            rx.tooltip(
-                rx.button(
-                    rx.icon("corner_up_left", size=15),
-                    on_click=ConversationState.start_reply(
-                        message.id, message.author_alias, message.content
-                    ),
-                    class_name="chatly-chat__message-action",
-                    variant="ghost",
-                    type="button",
-                    aria_label="Responder a este mensaje",
-                ),
-                content="Responder",
-            ),
+            (message.message_type == "system") | message.deleted,
             rx.fragment(),
+            rx.cond(
+                ConversationState.reacting_message_id == message.id,
+                _reaction_picker(message),
+                rx.cond(
+                    ConversationState.deleting_message_id == message.id,
+                    _delete_confirm(message.id),
+                    _message_actions(message, is_own_message),
+                ),
+            ),
         ),
         class_name=rx.cond(
-            message.message_type == "system",
-            "chatly-chat__message-row chatly-chat__message-row--system",
-            rx.cond(
-                is_own_message,
-                "chatly-chat__message-row chatly-chat__message-row--own",
-                "chatly-chat__message-row",
-            ),
+            ConversationState.new_message_ids.contains(message.id),
+            row_class + " chatly-chat__message-row--fresh",
+            row_class,
         ),
         width="100%",
         align="center",
@@ -672,6 +845,54 @@ def _reply_chip() -> rx.Component:
     )
 
 
+def _edit_chip() -> rx.Component:
+    """Chip del modo edición sobre el compositor (§8.3, Q11)."""
+    return rx.cond(
+        ConversationState.editing_message_id != "",
+        rx.hstack(
+            rx.icon("square_pen", size=15, class_name="chatly-chat__reply-chip-icon"),
+            rx.text("Editando mensaje", class_name="chatly-chat__reply-chip-author"),
+            rx.spacer(),
+            rx.button(
+                rx.icon("x", size=15),
+                on_click=ConversationState.cancel_edit,
+                class_name="chatly-chat__reply-chip-cancel",
+                variant="ghost",
+                type="button",
+                aria_label="Cancelar edición",
+            ),
+            class_name="chatly-chat__reply-chip",
+            width="100%",
+            align="center",
+            spacing="3",
+        ),
+        rx.fragment(),
+    )
+
+
+def _new_messages_pill() -> rx.Component:
+    """Píldora «N mensajes nuevos» cuando el usuario no está al final."""
+    return rx.cond(
+        ConversationState.new_messages_count > 0,
+        rx.box(
+            rx.button(
+                rx.icon("arrow_down", size=14),
+                rx.cond(
+                    ConversationState.new_messages_count == 1,
+                    "1 mensaje nuevo",
+                    ConversationState.new_messages_count.to_string() + " mensajes nuevos",
+                ),
+                on_click=ConversationState.scroll_to_new_messages,
+                class_name="chatly-chat__new-pill",
+                type="button",
+                aria_label="Ir a los mensajes nuevos",
+            ),
+            class_name="chatly-chat__new-pill-wrap",
+        ),
+        rx.fragment(),
+    )
+
+
 def _empty_conversation() -> rx.Component:
     return rx.center(
         rx.vstack(
@@ -747,75 +968,92 @@ def _active_conversation() -> rx.Component:
             align="center",
             width="100%",
         ),
-        rx.cond(
-            ConversationState.is_loading_messages,
-            rx.center(rx.spinner(size="3"), class_name="chatly-chat__messages-status"),
+        rx.box(
             rx.cond(
-                ConversationState.messages_error != "",
-                rx.center(
-                    rx.vstack(
-                        rx.callout(
-                            ConversationState.messages_error,
-                            icon="triangle_alert",
-                            color_scheme="red",
-                            size="2",
-                        ),
-                        rx.button(
-                            "Volver a intentar",
-                            on_click=ConversationState.load_messages,
-                            variant="soft",
-                            size="2",
-                        ),
-                        align="center",
-                    ),
-                    class_name="chatly-chat__messages-status",
-                ),
+                ConversationState.is_loading_messages,
+                rx.center(rx.spinner(size="3"), class_name="chatly-chat__messages-status"),
                 rx.cond(
-                    ConversationState.messages.length() > 0,
-                    rx.vstack(
-                        _load_older_button(),
-                        rx.foreach(ConversationState.messages, _message),
-                        _pending_bubble(),
-                        class_name="chatly-chat__messages",
-                        spacing="3",
-                        width="100%",
-                    ),
+                    ConversationState.messages_error != "",
                     rx.center(
                         rx.vstack(
-                            rx.icon("message_circle", size=24),
-                            rx.text("Todavía no hay mensajes"),
-                            rx.text(
-                                "Envía el primero para iniciar la conversación.",
-                                class_name="chatly-chat__welcome-copy",
-                                text_align="center",
+                            rx.callout(
+                                ConversationState.messages_error,
+                                icon="triangle_alert",
+                                color_scheme="red",
+                                size="2",
+                            ),
+                            rx.button(
+                                "Volver a intentar",
+                                on_click=ConversationState.load_messages,
+                                variant="soft",
+                                size="2",
                             ),
                             align="center",
-                            spacing="2",
                         ),
                         class_name="chatly-chat__messages-status",
                     ),
+                    rx.cond(
+                        ConversationState.messages.length() > 0,
+                        rx.vstack(
+                            _load_older_button(),
+                            rx.foreach(ConversationState.messages, _message),
+                            _pending_bubble(),
+                            class_name="chatly-chat__messages",
+                            spacing="3",
+                            width="100%",
+                        ),
+                        rx.center(
+                            rx.vstack(
+                                rx.icon("message_circle", size=24),
+                                rx.text("Todavía no hay mensajes"),
+                                rx.text(
+                                    "Envía el primero para iniciar la conversación.",
+                                    class_name="chatly-chat__welcome-copy",
+                                    text_align="center",
+                                ),
+                                align="center",
+                                spacing="2",
+                            ),
+                            class_name="chatly-chat__messages-status",
+                        ),
+                    ),
                 ),
             ),
+            _new_messages_pill(),
+            class_name="chatly-chat__messages-wrap",
         ),
         rx.form(
             _reply_chip(),
+            _edit_chip(),
             rx.hstack(
                 rx.text_area(
                     value=ConversationState.message_draft,
                     on_change=ConversationState.set_message_draft,
-                    placeholder="Escribe un mensaje…",
+                    placeholder=rx.cond(
+                        ConversationState.editing_message_id != "",
+                        "Edita tu mensaje…",
+                        "Escribe un mensaje…",
+                    ),
                     max_length=4000,
                     class_name="chatly-chat__composer-input",
                     resize="none",
                     name="content",
                 ),
                 rx.button(
-                    rx.icon("send", size=18),
+                    rx.cond(
+                        ConversationState.editing_message_id != "",
+                        rx.icon("check", size=18),
+                        rx.icon("send", size=18),
+                    ),
                     type="submit",
                     loading=ConversationState.is_sending,
                     disabled=~ConversationState.can_send_message,
                     class_name="chatly-chat__send",
-                    aria_label="Enviar mensaje",
+                    aria_label=rx.cond(
+                        ConversationState.editing_message_id != "",
+                        "Guardar cambios",
+                        "Enviar mensaje",
+                    ),
                 ),
                 class_name="chatly-chat__composer",
                 align="end",

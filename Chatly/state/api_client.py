@@ -78,11 +78,13 @@ def fetch_script(
     )
 
 
-def parse_response(result: Any) -> tuple[int, dict[str, Any], str]:
+def parse_response(result: Any) -> tuple[int, dict[str, Any] | list[Any], str]:
     """Convierte el resultado de `call_script` en (estado_http, cuerpo, request_id).
 
-    Devuelve estado `0` (sin respuesta del servidor) cuando el puente entrega
-    algo inesperado, p. ej. un `fetch` que falló o un string no JSON.
+    El cuerpo puede ser dict (casi todos los endpoints) o list (§8.5, el
+    `PUT` de reacciones devuelve un array). Devuelve estado `0` (sin
+    respuesta del servidor) cuando el puente entrega algo inesperado,
+    p. ej. un `fetch` que falló o un string no JSON.
     """
     if isinstance(result, str):
         try:
@@ -98,8 +100,10 @@ def parse_response(result: Any) -> tuple[int, dict[str, Any], str]:
     status = decoded.get("status")
     body = decoded.get("body")
     request_id = decoded.get("request_id")
+    if not isinstance(body, (dict, list)):
+        body = {}
     return (
         status if isinstance(status, int) else 0,
-        body if isinstance(body, dict) else {},
+        body,
         request_id if isinstance(request_id, str) else "",
     )
