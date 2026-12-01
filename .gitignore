@@ -38,5 +38,6 @@ Thumbs.db
 .vscode/
 /.agents/
 /.commandcode/
+/.kilo/
 /.env
 .playwright-cli/

@@ -320,17 +320,17 @@ Se conserva el calendario base y la fecha de entrega. La funcionalidad social se
 
 ### Tareas
 
-- [ ] Crear `mensajes` con tipos `text`, `system` y `poll` (el tipo `poll` se completará en la iteración de encuestas).
-- [ ] Definir autoría, conversación, timestamps, estado lógico y referencia de respuesta.
-- [ ] Implementar `MessageRepository` y `MessageService`.
-- [ ] Implementar endpoint/acción para enviar mensajes con máximo 4.000 caracteres.
-- [ ] Implementar consulta cronológica con cursor: 50 últimos mensajes al abrir y 30 adicionales al cargar hacia arriba.
-- [ ] Implementar orden estable para mensajes con timestamps iguales.
-- [ ] Implementar respuesta a mensaje y visualización de referencia.
-- [ ] Crear interfaz de conversación, burbujas, compositor y lista de mensajes.
-- [ ] Implementar estado de envío: pendiente de respuesta del servidor y confirmado con ✓.
-- [ ] Añadir controles de autorización para leer/escribir según membresía y periodo.
-- [ ] Crear pruebas de longitud, orden, paginación, autoría y permisos.
+- [x] Crear `mensajes` con tipos `text`, `system` y `poll` (el tipo `poll` se completará en la iteración de encuestas).
+- [x] Definir autoría, conversación, timestamps, estado lógico y referencia de respuesta.
+- [x] Implementar `MessageRepository` y `MessageService` (decisión: repo-enforces; no se creó `MessageService`).
+- [x] Implementar endpoint/acción para enviar mensajes con máximo 4.000 caracteres.
+- [x] Implementar consulta cronológica con cursor: 50 últimos mensajes al abrir y 30 adicionales al cargar hacia arriba.
+- [x] Implementar orden estable para mensajes con timestamps iguales.
+- [x] Implementar respuesta a mensaje y visualización de referencia.
+- [x] Crear interfaz de conversación, burbujas, compositor y lista de mensajes.
+- [x] Implementar estado de envío: pendiente de respuesta del servidor y confirmado con ✓.
+- [x] Añadir controles de autorización para leer/escribir según membresía y periodo.
+- [x] Crear pruebas de longitud, orden, paginación, autoría y permisos (`tests/integration/test_mensajes_iteracion4.py`, 9 en verde; E2E completado con `playwright-cli` entre cuentas reales, validando orden, respuestas, envío, paginación 50/30 con sondeo y límite de 4.000).
 
 ### Entregables
 
