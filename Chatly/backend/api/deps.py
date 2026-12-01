@@ -26,6 +26,10 @@ from Chatly.backend.repositories.message_repository import (
     MessageRepository,
     get_message_repository,
 )
+from Chatly.backend.repositories.poll_repository import (
+    PollRepository,
+    get_poll_repository,
+)
 from Chatly.backend.repositories.profile_repository import (
     ProfileRepository,
     get_profile_repository,
@@ -102,3 +106,11 @@ def get_message_repository_dep() -> MessageRepository:
 
 
 MessageRepositoryDep = Annotated[MessageRepository, Depends(get_message_repository_dep)]
+
+
+def get_poll_repository_dep() -> PollRepository:
+    """Dependencia FastAPI: repositorio de encuestas (sustituible en pruebas)."""
+    return get_poll_repository()
+
+
+PollRepositoryDep = Annotated[PollRepository, Depends(get_poll_repository_dep)]

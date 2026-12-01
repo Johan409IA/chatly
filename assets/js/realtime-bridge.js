@@ -289,6 +289,12 @@
       { event: "UPDATE", schema: "public", table: "mensajes", filter: "conversacion_id=eq." + conversationId },
       { event: "INSERT", schema: "public", table: "reacciones_mensaje" },
       { event: "UPDATE", schema: "public", table: "reacciones_mensaje" },
+      { event: "INSERT", schema: "public", table: "encuestas", filter: "conversacion_id=eq." + conversationId },
+      { event: "UPDATE", schema: "public", table: "encuestas", filter: "conversacion_id=eq." + conversationId },
+      { event: "INSERT", schema: "public", table: "opciones_encuesta" },
+      { event: "UPDATE", schema: "public", table: "opciones_encuesta" },
+      { event: "INSERT", schema: "public", table: "votos_encuesta" },
+      { event: "UPDATE", schema: "public", table: "votos_encuesta" },
       { event: "INSERT", schema: "public", table: "miembros_conversacion", filter: "conversacion_id=eq." + conversationId },
       { event: "UPDATE", schema: "public", table: "miembros_conversacion", filter: "conversacion_id=eq." + conversationId },
       { event: "UPDATE", schema: "public", table: "conversaciones", filter: "id=eq." + conversationId },
@@ -301,8 +307,6 @@
     channel.on("broadcast", { event: "typing" }, function (message) {
       handleTypingReceived(conversationId, message.payload || {});
     });
-    // Las suscripciones de encuestas/opciones/votos se añaden en la
-    // Iteración 7, junto a sus tablas en la publicación y su interfaz.
   }
 
   function handlePostgresChange(activeConversationId, payload) {
@@ -320,6 +324,18 @@
       messageId = row.mensaje_id || "";
       // La fila de reacción no trae conversación: el backend la resuelve
       // al releer la entidad bajo RLS (ingest §9).
+      conversationId = "";
+    } else if (table === "encuestas") {
+      kind = "poll";
+      messageId = row.mensaje_id || "";
+      conversationId = row.conversacion_id || activeConversationId;
+    } else if (table === "opciones_encuesta") {
+      kind = "poll_option";
+      // Sin `conversacion_id` en la fila: el backend la resuelve bajo RLS.
+      conversationId = "";
+    } else if (table === "votos_encuesta") {
+      kind = "poll_vote";
+      // Sin `conversacion_id` en la fila: el backend la resuelve bajo RLS.
       conversationId = "";
     } else if (table === "miembros_conversacion") {
       kind = "membership";

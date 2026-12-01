@@ -46,9 +46,7 @@ async def push_conversation_update(user_id: str, update: dict[str, Any]) -> int:
     delivered = 0
     for token in await registry.tokens_for(user_id):
         try:
-            async with app.modify_state(
-                BaseStateToken(ident=token, cls=ConversationState)
-            ) as root:
+            async with app.modify_state(BaseStateToken(ident=token, cls=ConversationState)) as root:
                 _conversation_state(root).apply_realtime_update(update)
             delivered += 1
         except RuntimeError:
@@ -72,9 +70,7 @@ async def push_notification(user_id: str, event: str, payload: dict[str, Any]) -
     delivered = 0
     for token in await registry.tokens_for(user_id):
         try:
-            async with app.modify_state(
-                BaseStateToken(ident=token, cls=RealtimeState)
-            ) as root:
+            async with app.modify_state(BaseStateToken(ident=token, cls=RealtimeState)) as root:
                 _realtime_state(root).apply_notification(event, payload)
             delivered += 1
         except RuntimeError:

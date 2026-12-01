@@ -854,7 +854,7 @@ order by o.posicion;
 | `0006_auditoria` | `registros_auditoria`, sus índices, RLS de solo inserción y grants mínimos |
 | `0007_rls` | Funciones de autorización (`app.is_verified_actor`, `app.has_membership`, `app.has_period`, `app.is_active_member`, `app.is_active_admin`, `app.can_bootstrap_membership`), políticas RLS y grants de `conversaciones`, `miembros_conversacion`, `preferencias_conversacion`, `mensajes`, `versiones_mensaje` y `reacciones_mensaje`; trigger de protección de periodos y `SECURITY DEFINER` en `tocar_actividad_conversacion` |
 | `0008_auth_sync` | Trigger de sincronización de `correo_verificado_en` (con guardia si `auth.users` no existe) y backfill |
-| `0009_encuestas` | `encuestas`, `opciones_encuesta`, `votos_encuesta` |
+| `0009_encuestas` | `encuestas`, `opciones_encuesta`, `votos_encuesta`, RLS/grants, publicación Realtime y cierre automático al archivar (encadenada tras `0011_realtime`) |
 | `0010_grants` | Rol `chatly_app`, privilegios mínimos globales, `security_invoker` de la vista y `revoke` de `anon`/`authenticated` |
 | `0011_realtime` | Publicación `supabase_realtime` y políticas de `realtime.messages` |
 | `0012_storage` | Bucket `avatars`, políticas de Storage y límites de tamaño/tipo |
