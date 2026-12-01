@@ -836,21 +836,17 @@ body:has(.chatly-chat) {
   gap: 5px;
   max-width: min(70%, 620px);
   padding: 11px 15px 9px;
-  border: 1px solid var(--chatly-chat-line);
-  border-radius: 4px 16px 16px 16px;
-  background: rgba(24, 35, 58, 0.82);
-  box-shadow:
-    0 10px 26px rgba(2, 8, 22, 0.3),
-    inset 0 1px 0 rgba(255, 255, 255, 0.04);
-  color: #e7edfb;
-  backdrop-filter: blur(10px);
+  border: 1px solid #293941;
+  border-radius: 12px 12px 12px 2px;
+  background: #202c33;
+  color: #e9edef;
 }
 
 .chatly-chat__message-bubble--own {
-  border-color: rgba(110, 162, 255, 0.32);
-  border-radius: 16px 4px 16px 16px;
-  background: linear-gradient(160deg, rgba(52, 104, 200, 0.62), rgba(30, 66, 148, 0.62));
-  color: #f6f9ff;
+  border-color: #075e54;
+  border-radius: 12px 12px 2px 12px;
+  background: #005c4b;
+  color: #e9edef;
 }
 
 .chatly-chat__message-bubble--pending {
@@ -905,23 +901,30 @@ body:has(.chatly-chat) {
   white-space: pre-wrap;
 }
 
+.chatly-chat__message-meta {
+  width: 100%;
+  min-height: 12px;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-top: 1px;
+}
+
 .chatly-chat__message-time {
-  color: #93a1bd;
-  font-size: 9px;
+  color: #aebac1;
+  font-size: 10px;
 }
 
 .chatly-chat__message-edited {
-  color: #a9c8ff;
-  font-size: 9px;
-  font-style: italic;
+  color: #c1d5ce;
+  font-size: 10px;
 }
 
 .chatly-chat__message-bubble--own .chatly-chat__message-time {
-  color: rgba(226, 238, 255, 0.76);
+  color: #b9d8d0;
 }
 
 .chatly-chat__message-status {
-  color: #a8d4ff;
+  color: #b9d8d0;
 }
 
 .chatly-chat__reply-quote-preview--deleted {
@@ -942,16 +945,20 @@ body:has(.chatly-chat) {
 .chatly-chat__deleted-message {
   max-width: min(70%, 620px);
   padding: 9px 13px;
-  border: 1px solid rgba(136, 160, 205, 0.2);
-  border-radius: 13px;
-  background: rgba(25, 34, 52, 0.72);
-  color: #a8b3c9;
+  border: 1px solid #293941;
+  border-radius: 12px;
+  background: #202c33;
+  color: #aebac1;
 }
 
 .chatly-chat__deleted-message-text {
-  color: #a8b3c9;
+  color: #aebac1;
   font-size: 12px;
   font-style: italic;
+}
+
+.chatly-chat__deleted-message svg {
+  color: #8696a0;
 }
 
 .chatly-chat__action-error-row {
@@ -1013,6 +1020,39 @@ body:has(.chatly-chat) {
   border-radius: 10px;
   background: #3478e5;
   color: #fff;
+}
+
+.chatly-chat__delete-dialog {
+  width: min(92vw, 420px);
+  padding: 24px;
+  border: 1px solid rgba(136, 160, 205, 0.24);
+  border-radius: 18px;
+  background: #111b30;
+  color: #e7edfb;
+  box-shadow: 0 24px 70px rgba(2, 8, 22, 0.62);
+}
+
+.chatly-chat__delete-title {
+  color: #f3f6ff;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.chatly-chat__delete-description {
+  margin-top: 8px;
+  color: #a6b3cd;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.chatly-chat__delete-confirm {
+  border-radius: 10px;
+  background: #a62f49;
+  color: #fff;
+}
+
+.chatly-chat__delete-confirm:hover {
+  background: #c33b58;
 }
 
 .chatly-chat__message-pending {

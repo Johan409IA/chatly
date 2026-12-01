@@ -111,6 +111,8 @@ class ConversationState(rx.State):
     editing_message_id: str = ""
     edit_draft: str = ""
     is_saving_edit: bool = False
+    delete_confirmation_open: bool = False
+    delete_confirmation_message_id: str = ""
     deleting_message_id: str = ""
     pending_reaction_id: str = ""
     pending_reaction_emoji: str = ""
@@ -598,10 +600,40 @@ class ConversationState(rx.State):
     @rx.event
     def delete_message(self, message_id: str) -> rx.event.EventSpec | list:
         message = next((item for item in self.messages if item.id == message_id), None)
-        if message is None or message.deleted or self.deleting_message_id:
+        if (
+            message is None
+            or message.deleted
+            or self.deleting_message_id
+            or self.delete_confirmation_open
+        ):
             return []
         self.close_message_overlays()
         self.message_action_error = ""
+        self.delete_confirmation_message_id = message_id
+        self.delete_confirmation_open = True
+        return []
+
+    @rx.event
+    def cancel_delete_message(self) -> None:
+        if self.deleting_message_id:
+            return
+        self.delete_confirmation_open = False
+        self.delete_confirmation_message_id = ""
+
+    @rx.event
+    def handle_delete_dialog_change(self, is_open: bool) -> None:
+        if not is_open:
+            self.cancel_delete_message()
+
+    @rx.event
+    def confirm_delete_message(self) -> rx.event.EventSpec | list:
+        message_id = self.delete_confirmation_message_id
+        message = next((item for item in self.messages if item.id == message_id), None)
+        if message is None or message.deleted or self.deleting_message_id:
+            self.cancel_delete_message()
+            return []
+        self.delete_confirmation_open = False
+        self.delete_confirmation_message_id = ""
         self.deleting_message_id = message_id
         return rx.call_script(
             fetch_script(
@@ -747,6 +779,8 @@ class ConversationState(rx.State):
         self.close_message_overlays()
         self._close_edit_modal()
         self.is_saving_edit = False
+        self.delete_confirmation_open = False
+        self.delete_confirmation_message_id = ""
         self.deleting_message_id = ""
         self.pending_reaction_id = ""
         self.pending_reaction_emoji = ""

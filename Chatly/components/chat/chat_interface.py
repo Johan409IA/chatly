@@ -507,7 +507,12 @@ def _message_menu(message: MessageItem, is_own_message: rx.Var[bool]) -> rx.Comp
         ConversationState.message_menu_id == message.id,
         rx.vstack(
             rx.button(
-                "Responder",
+                rx.hstack(
+                    rx.icon("corner_up_left", size=15),
+                    rx.text("Responder"),
+                    spacing="2",
+                    align="center",
+                ),
                 on_click=ConversationState.start_reply(
                     message.id, message.author_alias, message.content
                 ),
@@ -519,17 +524,29 @@ def _message_menu(message: MessageItem, is_own_message: rx.Var[bool]) -> rx.Comp
                 is_own_message,
                 rx.fragment(
                     rx.button(
-                        "Editar",
+                        rx.hstack(
+                            rx.icon("pencil", size=15),
+                            rx.text("Editar"),
+                            spacing="2",
+                            align="center",
+                        ),
                         on_click=ConversationState.start_edit_message(message.id),
                         class_name="chatly-chat__menu-item",
                         variant="ghost",
                         type="button",
                     ),
                     rx.button(
-                        rx.cond(
-                            ConversationState.deleting_message_id == message.id,
-                            "Eliminando…",
-                            "Eliminar",
+                        rx.hstack(
+                            rx.icon("trash-2", size=15),
+                            rx.text(
+                                rx.cond(
+                                    ConversationState.deleting_message_id == message.id,
+                                    "Eliminando…",
+                                    "Eliminar",
+                                )
+                            ),
+                            spacing="2",
+                            align="center",
                         ),
                         on_click=ConversationState.delete_message(message.id),
                         class_name=("chatly-chat__menu-item chatly-chat__menu-item--danger"),
@@ -680,6 +697,7 @@ def _message_bubble(message: MessageItem, is_own_message: rx.Var[bool]) -> rx.Co
                 ),
                 rx.fragment(),
             ),
+            class_name="chatly-chat__message-meta",
             spacing="1",
             align="center",
         ),
@@ -835,6 +853,49 @@ def _edit_message_dialog() -> rx.Component:
         ),
         open=ConversationState.edit_modal_open,
         on_open_change=ConversationState.handle_edit_dialog_change,
+    )
+
+
+def _delete_message_dialog() -> rx.Component:
+    return rx.dialog.root(
+        rx.dialog.content(
+            rx.dialog.title(
+                "¿Eliminar este mensaje?",
+                class_name="chatly-chat__delete-title",
+            ),
+            rx.dialog.description(
+                "Se eliminará para todos en esta conversación. Esta acción no se puede deshacer.",
+                class_name="chatly-chat__delete-description",
+            ),
+            rx.hstack(
+                rx.button(
+                    "Cancelar",
+                    on_click=ConversationState.cancel_delete_message,
+                    class_name="chatly-chat__edit-cancel",
+                    variant="ghost",
+                    type="button",
+                    disabled=ConversationState.deleting_message_id != "",
+                ),
+                rx.button(
+                    rx.cond(
+                        ConversationState.deleting_message_id
+                        == ConversationState.delete_confirmation_message_id,
+                        "Eliminando…",
+                        "Eliminar para todos",
+                    ),
+                    on_click=ConversationState.confirm_delete_message,
+                    class_name="chatly-chat__delete-confirm",
+                    type="button",
+                    disabled=ConversationState.deleting_message_id != "",
+                ),
+                class_name="chatly-chat__edit-actions",
+                justify="end",
+                spacing="2",
+            ),
+            class_name="chatly-chat__delete-dialog",
+        ),
+        open=ConversationState.delete_confirmation_open,
+        on_open_change=ConversationState.handle_delete_dialog_change,
     )
 
 
@@ -1127,6 +1188,7 @@ def _active_conversation() -> rx.Component:
             width="100%",
         ),
         _edit_message_dialog(),
+        _delete_message_dialog(),
         class_name="chatly-chat__conversation-panel",
         spacing="0",
         width="100%",
