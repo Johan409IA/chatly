@@ -2,6 +2,7 @@
 
 import reflex as rx
 
+from Chatly.components.realtime_bridge import realtime_bridge
 from Chatly.state.conversation_state import (
     _REACTION_EMOJIS,
     ConversationItem,
@@ -10,6 +11,7 @@ from Chatly.state.conversation_state import (
     ReactionItem,
     UserItem,
 )
+from Chatly.state.realtime_state import RealtimeState
 from Chatly.state.session_state import SessionState
 
 # Red de nodos del panel central: decorativa, puramente visual.
@@ -1139,13 +1141,54 @@ def _conversation_info() -> rx.Component:
     )
 
 
+def _realtime_notice() -> rx.Component:
+    """Banner de avisos internos (Realtime): solicitudes y revocaciones.
+
+    Los avisos son efímeros y no son la fuente de verdad (realtime-events.md
+    §5): muestran el resumen y el estado definitivo se consulta por la API.
+    """
+    return rx.cond(
+        RealtimeState.has_notice,
+        rx.hstack(
+            rx.icon(
+                rx.cond(
+                    RealtimeState.notice_kind == "conversation.access_revoked",
+                    "shield_off",
+                    "bell_ring",
+                ),
+                size=15,
+            ),
+            rx.text(RealtimeState.notice, class_name="chatly-chat__notice-text"),
+            rx.button(
+                rx.icon("x", size=13),
+                on_click=RealtimeState.dismiss_notice,
+                class_name="chatly-chat__notice-close",
+                variant="ghost",
+                type="button",
+                aria_label="Cerrar aviso",
+            ),
+            class_name=rx.cond(
+                RealtimeState.notice_kind == "conversation.access_revoked",
+                "chatly-chat__notice chatly-chat__notice--alert",
+                "chatly-chat__notice",
+            ),
+            role="status",
+            align="center",
+            spacing="2",
+        ),
+        rx.fragment(),
+    )
+
+
 def chat_interface() -> rx.Component:
     """Interfaz principal; no incluye contenido simulado."""
     return rx.box(
+        realtime_bridge(),
         _navigation_rail(),
         _conversation_list(),
         rx.box(
             _network_backdrop(),
+            _realtime_notice(),
             rx.cond(
                 ConversationState.has_selected_chat,
                 _active_conversation(),

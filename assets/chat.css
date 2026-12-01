@@ -1490,3 +1490,43 @@ body:has(.chatly-chat) {
     padding-inline: 2px;
   }
 }
+
+/* ------------------------------------------------------------------ avisos realtime */
+
+/* Avisos internos de Realtime (Iteración 6): solicitudes y revocaciones. */
+.chatly-chat__notice {
+  position: fixed;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(540px, calc(100% - 32px));
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(121, 183, 255, 0.35);
+  background: rgba(12, 20, 36, 0.94);
+  box-shadow: 0 14px 34px rgba(2, 8, 22, 0.45);
+}
+
+.chatly-chat__notice--alert {
+  border-color: rgba(255, 107, 115, 0.45);
+}
+
+.chatly-chat__notice-text {
+  color: #e7edfb;
+  font-size: 12.5px;
+}
+
+.chatly-chat__notice-close {
+  border-radius: 8px;
+  color: #9aa8c4;
+  cursor: pointer;
+}
+
+.chatly-chat__notice-close:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: #e6edff;
+}

@@ -84,14 +84,24 @@ class SessionState(rx.State):
         return []
 
     @rx.event
-    def logout(self) -> rx.event.EventSpec:
-        """Cierra la sesión por HTTP para revocar y borrar las cookies HttpOnly."""
+    def logout(self) -> list[rx.event.EventSpec]:
+        """Cierra la sesión por HTTP para revocar y borrar las cookies HttpOnly.
+
+        Antes avisa al bridge de Realtime (§3.2): desuscribe todos los canales
+        y limpia el token en memoria al salir.
+        """
         self.is_logging_out = True
         self.logout_error = ""
-        return rx.call_script(
-            fetch_script("/api/auth/logout", method="POST"),
-            callback=SessionState.handle_logout_result,
-        )
+        return [
+            rx.call_script(
+                "(function(){if(window.ChatlyRealtime&&window.ChatlyRealtime.shutdown)"
+                "{window.ChatlyRealtime.shutdown();}})()"
+            ),
+            rx.call_script(
+                fetch_script("/api/auth/logout", method="POST"),
+                callback=SessionState.handle_logout_result,
+            ),
+        ]
 
     @rx.event
     def handle_logout_result(self, result: Any) -> rx.event.EventSpec | list[rx.event.EventSpec]:
