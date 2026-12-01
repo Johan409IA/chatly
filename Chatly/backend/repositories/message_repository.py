@@ -44,7 +44,6 @@ from Chatly.backend.schemas.chat import (
     ReadStatus,
     ReplyPreview,
 )
-from Chatly.backend.services.typing_registry import get_typing_registry
 
 logger = logging.getLogger(__name__)
 
@@ -225,16 +224,6 @@ _MARK_READ_SQL = text(
     returning ultimo_mensaje_leido_id, ultimo_leido_en
     """
 )
-
-_ALIAS_SQL = text(
-    """
-    select coalesce(nombre_visible, alias) as nombre
-    from public.perfiles
-    where eliminado_en is null and id in :user_ids
-    order by nombre
-    """
-).bindparams(bindparam("user_ids", expanding=True))
-
 # Idempotencia (Q40): la clave única es (autor_id, id_mensaje_cliente).
 _FIND_BY_CLIENT_ID_SQL = text(
     f"""
@@ -861,49 +850,93 @@ class MessageRepository:
         reactions = await self._reactions_by_message(session, [row.id], actor)
         return _build_message(row, reactions.get(row.id, []))
 
-    async def record_typing(
-        self, actor_id: str, conversation_id: str, *, is_typing: bool
-    ) -> None:
-        """Registra la señal efímera de escritura del actor.
+    # ------------------------------------------------------------------
+    # Realtime ingest (§9.2 de realtime-events.md)
+    # ------------------------------------------------------------------
 
-        Puente REST hasta la Iteración 6 (Broadcast `typing` en
-        `conversation:<uuid>`): no persiste nada y la señal caduca sola.
+    _ENTITY_SQL = {
+        "message": text(
+            """
+            select conversacion_id, id as mensaje_id
+            from public.mensajes
+            where id = :entity_id
+            """
+        ),
+        "reaction": text(
+            """
+            select m.conversacion_id, m.id as mensaje_id
+            from public.reacciones_mensaje r
+            join public.mensajes m on m.id = r.mensaje_id
+            where r.id = :entity_id
+            """
+        ),
+        "poll": text(
+            """
+            select m.conversacion_id, m.id as mensaje_id
+            from public.encuestas e
+            join public.mensajes m on m.id = e.mensaje_id
+            where e.id = :entity_id
+            """
+        ),
+        "poll_option": text(
+            """
+            select m.conversacion_id, m.id as mensaje_id
+            from public.opciones_encuesta o
+            join public.encuestas e on e.id = o.encuesta_id
+            join public.mensajes m on m.id = e.mensaje_id
+            where o.id = :entity_id
+            """
+        ),
+        "poll_vote": text(
+            """
+            select m.conversacion_id, m.id as mensaje_id
+            from public.votos_encuesta v
+            join public.opciones_encuesta o on o.id = v.opcion_id
+            join public.encuestas e on e.id = o.encuesta_id
+            join public.mensajes m on m.id = e.mensaje_id
+            where v.id = :entity_id
+            """
+        ),
+    }
+
+    async def resolve_entity_conversation(
+        self, actor_id: str, kind: str, entity_id: str
+    ) -> tuple[UUID, UUID] | None:
+        """Conversación y mensaje de la fila afectada, bajo RLS.
+
+        Devuelve `None` si la fila no es visible para el actor. El mensaje es
+        el que se debe releer para actualizar el historial abierto.
         """
-        actor = UUID(actor_id)
-        conversation = UUID(conversation_id)
-        async with actor_transaction(actor) as session:
-            membership = (
-                await session.execute(
-                    _MEMBERSHIP_SQL,
-                    {"conversation_id": conversation, "actor_id": actor},
-                )
+        sql = self._ENTITY_SQL.get(kind)
+        if sql is None:
+            return None
+        async with actor_transaction(UUID(actor_id)) as session:
+            row = (
+                await session.execute(sql, {"entity_id": UUID(entity_id)})
             ).first()
-            if membership is None or membership.salido_en is not None:
-                raise ForbiddenError("No perteneces a esta conversación.")
-        get_typing_registry().record_typing(
-            conversation, actor, is_typing=is_typing
-        )
+        if row is None:
+            return None
+        return row.conversacion_id, row.mensaje_id
 
-    async def list_typing(self, actor_id: str, conversation_id: str) -> list[str]:
-        """Nombres visibles de quienes están escribiendo (excluye al actor)."""
-        actor = UUID(actor_id)
-        conversation = UUID(conversation_id)
-        async with actor_transaction(actor) as session:
-            membership = (
-                await session.execute(
-                    _MEMBERSHIP_SQL,
-                    {"conversation_id": conversation, "actor_id": actor},
-                )
-            ).first()
-            if membership is None or membership.salido_en is not None:
-                raise ForbiddenError("No perteneces a esta conversación.")
-            user_ids = get_typing_registry().typing_members(
-                conversation, exclude_user_id=actor
-            )
-            if not user_ids:
-                return []
-            rows = (await session.execute(_ALIAS_SQL, {"user_ids": user_ids})).all()
-        return [row.nombre for row in rows]
+    async def get_recent_message(
+        self, actor_id: str, conversation_id: str, message_id: str
+    ) -> Message | None:
+        """Mensaje del último tramo visible para el actor.
+
+        El ingest solo actualiza lo que el usuario puede ver ahora mismo: si
+        el mensaje quedó fuera de los últimos 50, se devuelve `None` y el
+        estado lo recuperará al reabrir el chat.
+        """
+        page = await self.list_messages(actor_id, conversation_id, limit=50)
+        for item in page.items:
+            if str(item.id) == str(message_id):
+                return item
+        return None
+
+    async def recent_messages(self, actor_id: str, conversation_id: str) -> list[Message]:
+        """Últimos 50 mensajes, para refrescar marcas de lectura en vivo."""
+        page = await self.list_messages(actor_id, conversation_id, limit=50)
+        return page.items
 
     async def _load_message(
         self, session, message_id: UUID, actor_id: UUID | None = None

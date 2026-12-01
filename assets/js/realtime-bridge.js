@@ -1,0 +1,628 @@
+/*
+ * Puente de Supabase Realtime para Chatly (Iteración 6).
+ *
+ * Se carga en el <head> desde `Chatly.py` y expone `window.ChatlyRealtime`.
+ * El componente `Chatly/components/realtime_bridge.py` crea el cliente de
+ * `@supabase/supabase-js` (los imports resuelven desde el bundle de Vite) y
+ * llama a `init(cliente, { apiBase })`.
+ *
+ * Responsabilidades (docs/realtime-events.md §3.2, §4, §5, §6, §7 y §10):
+ * - Registrar la pestaña en `POST /api/realtime/register` para recibir push.
+ * - Renovar el JWT (~cada 9 min, Q61) y aplicarlo con `setAuth`.
+ * - Suscribir topics privados: conversaciones (Postgres Changes + Broadcast
+ *   `typing`), `notifications:user:<uid>`, `presence:user:<uid>` y
+ *   `discover:global`.
+ * - Enviar a `POST /api/realtime/ingest` SOLO identificadores: nunca usa el
+ *   payload como fuente de verdad (architecture.md §4.3).
+ * - Reconexión con backoff 1/2/4/8/16/30 s y resincronización por ingest.
+ *
+ * Este archivo no interpreta reglas de negocio: los avisos se reflejan en el
+ * estado vía backend y la fuente de verdad siempre es la API.
+ */
+(function () {
+  "use strict";
+
+  var REFRESH_INTERVAL_MS = 9 * 60 * 1000; // JWT de ~10 min (Q61)
+  var TYPING_TTL_MS = 5000; // expiración del indicador (Q77)
+  var TYPING_MIN_INTERVAL_MS = 1000; // máximo 1 evento/segundo (Q96)
+  var BACKOFFS_MS = [1000, 2000, 4000, 8000, 16000, 30000];
+  var INGEST_RETRIES = 3;
+
+  var client = null;
+  var rawApiBase = "";
+  var accessToken = "";
+  var actorId = "";
+  var sessionKey = "";
+  var refreshTimer = 0;
+  var bootstrapped = false;
+
+  var conversationIds = [];
+  var activeId = "";
+  var channels = {}; // topic -> estado del canal
+  var typingOthers = {}; // conversationId -> { userId: {expiresAt, timer} }
+  var typingSentFor = ""; // conversación con is_typing:true pendiente de cerrar
+  var typingLastSentAt = 0;
+  var typingIdleTimer = 0;
+  var ingestQueue = [];
+  var ingestBusy = false;
+
+  function apiBase() {
+    if (!rawApiBase) {
+      return "";
+    }
+    try {
+      var url = new URL(rawApiBase);
+      url.hostname = window.location.hostname;
+      return url.origin;
+    } catch (error) {
+      return rawApiBase.replace(/\/$/, "");
+    }
+  }
+
+  function api(path, options) {
+    var config = options || {};
+    var init = {
+      method: config.method || "GET",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+    };
+    if (config.body) {
+      init.body = JSON.stringify(config.body);
+    }
+    return fetch(apiBase() + path, init).then(function (response) {
+      return response.text().then(function (text) {
+        var body = {};
+        if (text) {
+          try {
+            body = JSON.parse(text);
+          } catch (error) {
+            body = {};
+          }
+        }
+        return { status: response.status, body: body };
+      });
+    });
+  }
+
+  function decodeJwtSub(token) {
+    try {
+      var payload = token.split(".")[1];
+      payload = payload.replace(/-/g, "+").replace(/_/g, "/");
+      while (payload.length % 4 !== 0) {
+        payload += "=";
+      }
+      return JSON.parse(atob(payload)).sub || "";
+    } catch (error) {
+      return "";
+    }
+  }
+
+  function waitForClientToken(callback, attempts) {
+    var token = null;
+    try {
+      token = window.sessionStorage.getItem("token");
+    } catch (error) {
+      token = null;
+    }
+    if (token) {
+      callback(token);
+      return;
+    }
+    if ((attempts || 0) >= 50) {
+      return;
+    }
+    window.setTimeout(function () {
+      waitForClientToken(callback, (attempts || 0) + 1);
+    }, 100);
+  }
+
+  function registerTab() {
+    waitForClientToken(function (token) {
+      api("/api/realtime/register", { method: "POST", body: { client_token: token } })
+        .then(function (result) {
+          if (result.status === 401) {
+            refreshAuth();
+          }
+        })
+        .catch(function () {});
+    });
+  }
+
+  function refreshAuth(done) {
+    api("/api/auth/refresh", { method: "POST" })
+      .then(function (result) {
+        if (result.status !== 200 || !result.body || !result.body.access_token) {
+          if (typeof done === "function") {
+            done(false);
+          }
+          return;
+        }
+        accessToken = result.body.access_token;
+        actorId = decodeJwtSub(accessToken);
+        if (client) {
+          client.realtime.setAuth(accessToken);
+        }
+        subscribeBaseChannels();
+        conversationIds.forEach(subscribeConversation);
+        if (activeId) {
+          subscribeConversation(activeId);
+        }
+        scheduleRefresh();
+        if (typeof done === "function") {
+          done(true);
+        }
+      })
+      .catch(function () {
+        if (typeof done === "function") {
+          done(false);
+        }
+      });
+  }
+
+  function scheduleRefresh() {
+    if (refreshTimer) {
+      window.clearTimeout(refreshTimer);
+    }
+    refreshTimer = window.setTimeout(function () {
+      refreshAuth();
+    }, REFRESH_INTERVAL_MS);
+  }
+
+  // ------------------------------------------------------------- canales
+
+  function channelState(topic, kind) {
+    if (!channels[topic]) {
+      channels[topic] = { topic: topic, kind: kind, channel: null, backoff: 0, timer: 0 };
+    }
+    return channels[topic];
+  }
+
+  function connect(state) {
+    if (!client || !actorId) {
+      return;
+    }
+    if (state.timer) {
+      window.clearTimeout(state.timer);
+      state.timer = 0;
+    }
+    if (state.channel) {
+      client.removeChannel(state.channel);
+      state.channel = null;
+    }
+    var channel = client.channel(state.topic, { config: { private: true } });
+
+    if (state.kind === "conversation") {
+      attachConversationHandlers(channel, state.topic.slice("conversation:".length));
+    } else if (state.kind === "notifications") {
+      channel.on("broadcast", { event: "*" }, function (message) {
+        reportNotification(message.event, message.payload || {});
+      });
+    } else if (state.kind === "discover") {
+      channel.on("broadcast", { event: "*" }, function (message) {
+        reportNotification(message.event, message.payload || {});
+      });
+    } else if (state.kind === "presence") {
+      // El track ocurre al confirmar la suscripción (§6: solo el propietario
+      // publica; una entrada por pestaña con clave user_id:session_key).
+    }
+
+    channel.subscribe(function (status) {
+      if (status === "SUBSCRIBED") {
+        state.backoff = 0;
+        if (state.kind === "presence") {
+          channel.track({
+            user_id: actorId,
+            session_key: sessionKey,
+            online_at: new Date().toISOString(),
+          });
+        }
+        if (state.kind === "conversation") {
+          var id = state.topic.slice("conversation:".length);
+          // Resincronización tras reconectar (§10): el ingest de membresía
+          // devuelve los últimos 50 mensajes y el resumen de la bandeja.
+          enqueueIngest({
+            conversation_id: id,
+            kind: "membership",
+            event: "UPDATE",
+            entity_id: id,
+            sent_at: new Date().toISOString(),
+          });
+        }
+        return;
+      }
+      if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+        scheduleReconnect(state);
+      }
+    });
+    state.channel = channel;
+  }
+
+  function scheduleReconnect(state) {
+    if (state.timer || !client) {
+      return;
+    }
+    var delay = BACKOFFS_MS[Math.min(state.backoff, BACKOFFS_MS.length - 1)];
+    state.backoff = Math.min(state.backoff + 1, BACKOFFS_MS.length - 1);
+    state.timer = window.setTimeout(function () {
+      state.timer = 0;
+      registerTab();
+      refreshAuth(function () {
+        connect(state);
+      });
+    }, delay);
+  }
+
+  function subscribeBaseChannels() {
+    if (!client || !actorId) {
+      return;
+    }
+    connect(channelState("notifications:user:" + actorId, "notifications"));
+    connect(channelState("presence:user:" + actorId, "presence"));
+    connect(channelState("discover:global", "discover"));
+  }
+
+  function subscribeConversation(conversationId) {
+    if (!conversationId) {
+      return;
+    }
+    connect(channelState("conversation:" + conversationId, "conversation"));
+  }
+
+  function unsubscribeConversation(conversationId) {
+    var topic = "conversation:" + conversationId;
+    var state = channels[topic];
+    if (!state) {
+      return;
+    }
+    if (state.timer) {
+      window.clearTimeout(state.timer);
+    }
+    if (state.channel && client) {
+      client.removeChannel(state.channel);
+    }
+    delete channels[topic];
+  }
+
+  function attachConversationHandlers(channel, conversationId) {
+    var changes = [
+      { event: "INSERT", schema: "public", table: "mensajes", filter: "conversacion_id=eq." + conversationId },
+      { event: "UPDATE", schema: "public", table: "mensajes", filter: "conversacion_id=eq." + conversationId },
+      { event: "INSERT", schema: "public", table: "reacciones_mensaje" },
+      { event: "UPDATE", schema: "public", table: "reacciones_mensaje" },
+      { event: "INSERT", schema: "public", table: "miembros_conversacion", filter: "conversacion_id=eq." + conversationId },
+      { event: "UPDATE", schema: "public", table: "miembros_conversacion", filter: "conversacion_id=eq." + conversationId },
+      { event: "UPDATE", schema: "public", table: "conversaciones", filter: "id=eq." + conversationId },
+    ];
+    changes.forEach(function (config) {
+      channel.on("postgres_changes", config, function (payload) {
+        handlePostgresChange(conversationId, payload);
+      });
+    });
+    channel.on("broadcast", { event: "typing" }, function (message) {
+      handleTypingReceived(conversationId, message.payload || {});
+    });
+    // Las suscripciones de encuestas/opciones/votos se añaden en la
+    // Iteración 7, junto a sus tablas en la publicación y su interfaz.
+  }
+
+  function handlePostgresChange(activeConversationId, payload) {
+    var table = payload.table;
+    var row = payload.new && payload.new.id ? payload.new : payload.old || {};
+    var kind = null;
+    var entityId = row.id || "";
+    var conversationId = activeConversationId;
+    var messageId = "";
+    if (table === "mensajes") {
+      kind = "message";
+      messageId = entityId;
+    } else if (table === "reacciones_mensaje") {
+      kind = "reaction";
+      messageId = row.mensaje_id || "";
+      // La fila de reacción no trae conversación: el backend la resuelve
+      // al releer la entidad bajo RLS (ingest §9).
+      conversationId = "";
+    } else if (table === "miembros_conversacion") {
+      kind = "membership";
+    } else if (table === "conversaciones") {
+      kind = "conversation";
+      conversationId = entityId;
+    } else {
+      return;
+    }
+    if (!entityId) {
+      return;
+    }
+    var body = {
+      kind: kind,
+      event: payload.eventType,
+      entity_id: entityId,
+      sent_at: payload.commit_timestamp || new Date().toISOString(),
+    };
+    if (conversationId) {
+      body.conversation_id = conversationId;
+    }
+    if (messageId) {
+      body.message_id = messageId;
+    }
+    if (kind === "message" && conversationId === activeId && payload.eventType === "INSERT") {
+      body.viewport = isNearBottom() ? "bottom" : "away";
+    }
+    enqueueIngest(body);
+    if (kind === "message" && conversationId === activeId && payload.eventType === "INSERT") {
+      markVisibleRead(conversationId, messageId);
+    }
+  }
+
+  // -------------------------------------------------------------- ingest
+
+  function enqueueIngest(body) {
+    ingestQueue.push(body);
+    if (ingestQueue.length > 200) {
+      ingestQueue.splice(0, ingestQueue.length - 200);
+    }
+    drainIngest();
+  }
+
+  function drainIngest() {
+    if (ingestBusy || !ingestQueue.length) {
+      return;
+    }
+    ingestBusy = true;
+    var body = ingestQueue.shift();
+    sendIngest(body, 0);
+  }
+
+  function sendIngest(body, attempt) {
+    api("/api/realtime/ingest", { method: "POST", body: body })
+      .then(function (result) {
+        if (result.status === 401 && attempt === 0) {
+          refreshAuth(function () {
+            sendIngest(body, attempt + 1);
+          });
+          return;
+        }
+        finishIngest();
+      })
+      .catch(function () {
+        if (attempt < INGEST_RETRIES) {
+          window.setTimeout(function () {
+            sendIngest(body, attempt + 1);
+          }, BACKOFFS_MS[Math.min(attempt, BACKOFFS_MS.length - 1)]);
+          return;
+        }
+        finishIngest();
+      });
+  }
+
+  function finishIngest() {
+    ingestBusy = false;
+    if (ingestQueue.length) {
+      drainIngest();
+    }
+  }
+
+  // ---------------------------------------------------------- typing
+
+  function handleTypingReceived(conversationId, payload) {
+    var userId = payload.user_id || "";
+    if (!userId || userId === actorId) {
+      return;
+    }
+    var state = typingOthers[conversationId];
+    if (!state) {
+      state = {};
+      typingOthers[conversationId] = state;
+    }
+    var isTyping = payload.is_typing !== false;
+    var entry = state[userId];
+    if (entry && entry.timer) {
+      window.clearTimeout(entry.timer);
+    }
+    if (!isTyping) {
+      delete state[userId];
+    } else {
+      state[userId] = {
+        expiresAt: Date.now() + TYPING_TTL_MS,
+        timer: window.setTimeout(function () {
+          delete typingOthers[conversationId][userId];
+          reportTyping(conversationId);
+        }, TYPING_TTL_MS),
+      };
+    }
+    reportTyping(conversationId);
+  }
+
+  function reportTyping(conversationId) {
+    var state = typingOthers[conversationId] || {};
+    var userIds = Object.keys(state);
+    api("/api/realtime/typing", {
+      method: "POST",
+      body: { conversation_id: conversationId, user_ids: userIds },
+    }).catch(function () {});
+  }
+
+  function typing(text) {
+    if (!client || !actorId || !activeId) {
+      return;
+    }
+    var wantsTyping = Boolean(String(text || "").trim());
+    if (!wantsTyping) {
+      if (typingIdleTimer) {
+        window.clearTimeout(typingIdleTimer);
+        typingIdleTimer = 0;
+      }
+      if (typingSentFor) {
+        sendTypingSignal(typingSentFor, false);
+      }
+      return;
+    }
+    if (typingIdleTimer) {
+      window.clearTimeout(typingIdleTimer);
+    }
+    typingIdleTimer = window.setTimeout(function () {
+      typingIdleTimer = 0;
+      if (typingSentFor) {
+        sendTypingSignal(typingSentFor, false);
+      }
+    }, TYPING_TTL_MS);
+    var now = Date.now();
+    if (typingSentFor === activeId && now - typingLastSentAt < TYPING_MIN_INTERVAL_MS) {
+      return;
+    }
+    sendTypingSignal(activeId, true);
+  }
+
+  function sendTypingSignal(conversationId, isTyping) {
+    typingLastSentAt = Date.now();
+    typingSentFor = isTyping ? conversationId : "";
+    var channelState = channels["conversation:" + conversationId];
+    if (!channelState || !channelState.channel) {
+      return;
+    }
+    channelState.channel
+      .send({
+        type: "broadcast",
+        event: "typing",
+        payload: {
+          conversation_id: conversationId,
+          user_id: actorId,
+          is_typing: isTyping,
+          sent_at: new Date().toISOString(),
+        },
+      })
+      .catch(function () {});
+  }
+
+  // ------------------------------------------- lectura y avisos sociales
+
+  function isNearBottom() {
+    var box = document.querySelector(".chatly-chat__messages");
+    if (!box) {
+      return false;
+    }
+    return box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+  }
+
+  function markVisibleRead(conversationId, messageId) {
+    if (document.visibilityState !== "visible" || !messageId) {
+      return;
+    }
+    api("/api/conversations/" + conversationId + "/read", {
+      method: "POST",
+      body: { message_id: messageId },
+    })
+      .then(function () {
+        if (isNearBottom()) {
+          scrollToBottomSoon();
+        }
+      })
+      .catch(function () {});
+  }
+
+  function scrollToBottomSoon() {
+    var attempts = 0;
+    var tryScroll = function () {
+      var box = document.querySelector(".chatly-chat__messages");
+      if (!box || ++attempts > 30) {
+        return;
+      }
+      if (box.scrollHeight <= box.clientHeight + 10) {
+        window.setTimeout(tryScroll, 100);
+        return;
+      }
+      box.scrollTop = box.scrollHeight;
+    };
+    window.setTimeout(tryScroll, 50);
+  }
+
+  function reportNotification(event, payload) {
+    api("/api/realtime/notifications", { method: "POST", body: { event: event, payload: payload } }).catch(
+      function () {}
+    );
+    if (event === "conversation.access_revoked" && payload && payload.conversation_id) {
+      conversationIds = conversationIds.filter(function (id) {
+        return id !== payload.conversation_id;
+      });
+      if (activeId === payload.conversation_id) {
+        activeId = "";
+      }
+      unsubscribeConversation(payload.conversation_id);
+    }
+  }
+
+  // ------------------------------------------------------------ API
+
+  window.ChatlyRealtime = {
+    init: function (supabaseClient, options) {
+      if (bootstrapped) {
+        return;
+      }
+      client = supabaseClient;
+      rawApiBase = (options && options.apiBase) || "";
+      sessionKey = "tab-" + Math.random().toString(36).slice(2) + Date.now().toString(36);
+      bootstrapped = true;
+      registerTab();
+      refreshAuth();
+      if (client) {
+        client.realtime.onOpen(function () {
+          scheduleRefresh();
+        });
+      }
+    },
+    setConversations: function (ids) {
+      var wanted = (ids || []).slice();
+      conversationIds.forEach(function (id) {
+        if (wanted.indexOf(id) === -1 && id !== activeId) {
+          unsubscribeConversation(id);
+        }
+      });
+      wanted.forEach(function (id) {
+        subscribeConversation(id);
+      });
+      conversationIds = wanted;
+    },
+    setActiveConversation: function (id) {
+      var next = id || "";
+      if (next === activeId) {
+        subscribeConversation(next);
+        return;
+      }
+      if (typingIdleTimer) {
+        window.clearTimeout(typingIdleTimer);
+        typingIdleTimer = 0;
+      }
+      if (typingSentFor) {
+        sendTypingSignal(typingSentFor, false);
+      }
+      typingOthers = {};
+      activeId = next;
+      if (next) {
+        subscribeConversation(next);
+      }
+    },
+    typing: typing,
+    shutdown: function () {
+      if (refreshTimer) {
+        window.clearTimeout(refreshTimer);
+        refreshTimer = 0;
+      }
+      if (typingIdleTimer) {
+        window.clearTimeout(typingIdleTimer);
+        typingIdleTimer = 0;
+      }
+      Object.keys(channels).forEach(function (topic) {
+        unsubscribeConversation(topic.slice("conversation:".length));
+      });
+      if (client) {
+        client.removeAllChannels();
+      }
+      channels = {};
+      typingOthers = {};
+      conversationIds = [];
+      activeId = "";
+      accessToken = "";
+      actorId = "";
+      bootstrapped = false;
+    },
+  };
+})();
