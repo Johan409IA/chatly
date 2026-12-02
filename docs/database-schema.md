@@ -10,18 +10,18 @@
 
 ## 1. Convenciones
 
-| Tema | Decisión |
-|---|---|
-| Nombres | **Tablas y columnas en español**; clases, funciones y variables de Python en inglés (AGENTS.md) |
-| Claves primarias | `uuid` con `gen_random_uuid()` (nativo en PostgreSQL 13+); `registros_auditoria` usa `bigint generated always as identity` |
-| Fechas | `timestamptz` siempre; nunca `timestamp` sin zona |
-| Texto | `text` con `check` de longitud cuando la regla existe; no `varchar(n)` arbitrario |
-| Enumeraciones | `text` + `check` (no tipos `enum`, para evitar migraciones rígidas) |
-| Borrado lógico | `eliminado_en timestamptz`; las consultas normales filtran `eliminado_en is null` |
-| Normalización | Alias y correo se guardan en minúsculas; los textos de comparación se comparan con `lower(btrim(...))` |
-| Nombres de constraints | `pk_`, `fk_`, `uq_`, `ck_`, `ix_` mediante `naming_convention` de SQLAlchemy |
-| Zona horaria | Toda la app opera en UTC y formatea en español en la capa de presentación |
-| Propietario | Las tablas pertenecen al rol de migraciones; la app usa `chatly_app`, sin `BYPASSRLS` |
+| Tema                   | Decisión                                                                                                                   |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Nombres                | **Tablas y columnas en español**; clases, funciones y variables de Python en inglés (AGENTS.md)                            |
+| Claves primarias       | `uuid` con `gen_random_uuid()` (nativo en PostgreSQL 13+); `registros_auditoria` usa `bigint generated always as identity` |
+| Fechas                 | `timestamptz` siempre; nunca `timestamp` sin zona                                                                          |
+| Texto                  | `text` con `check` de longitud cuando la regla existe; no `varchar(n)` arbitrario                                          |
+| Enumeraciones          | `text` + `check` (no tipos `enum`, para evitar migraciones rígidas)                                                        |
+| Borrado lógico         | `eliminado_en timestamptz`; las consultas normales filtran `eliminado_en is null`                                          |
+| Normalización          | Alias y correo se guardan en minúsculas; los textos de comparación se comparan con `lower(btrim(...))`                     |
+| Nombres de constraints | `pk_`, `fk_`, `uq_`, `ck_`, `ix_` mediante `naming_convention` de SQLAlchemy                                               |
+| Zona horaria           | Toda la app opera en UTC y formatea en español en la capa de presentación                                                  |
+| Propietario            | Las tablas pertenecen al rol de migraciones; la app usa `chatly_app`, sin `BYPASSRLS`                                      |
 
 Los valores de catálogo de las tablas futuras siguen escritos en inglés (`direct`, `group`, `admin`, `member`, `text`, `system`, `poll`, `open`, `closed`). `genero` ya está implementado en español (`femenino`, `masculino`). Unificar el resto queda como decisión pendiente del equipo.
 
@@ -100,14 +100,15 @@ create index ix_perfiles_activos on public.perfiles (id) where eliminado_en is n
 
 ### Campos nuevos obligatorios (Q109, Q110)
 
-| Campo | Tipo | Regla |
-|---|---|---|
-| `fecha_nacimiento` | `date` | Obligatorio. Edad 18–120 años. Se edita en el perfil. La edad **no se almacena**. |
-| `genero` | `text` | Obligatorio. Catálogo cerrado: `femenino` o `masculino`. Sin opción «prefiero no decir». |
+| Campo              | Tipo   | Regla                                                                                    |
+| ------------------ | ------ | ---------------------------------------------------------------------------------------- |
+| `fecha_nacimiento` | `date` | Obligatorio. Edad 18–120 años. Se edita en el perfil. La edad **no se almacena**.        |
+| `genero`           | `text` | Obligatorio. Catálogo cerrado: `femenino` o `masculino`. Sin opción «prefiero no decir». |
 
 **Reglas confirmadas:** `fecha_nacimiento` y `genero` se exigen **en el registro**; sin ambos no se completa el alta y ambas columnas permanecen `NOT NULL`. La edad y el género son visibles para **cualquier usuario autenticado y verificado** en el perfil, **nunca** en los resultados de búsqueda (Q56) ni en la lista de participantes de un grupo.
 
 **Por qué se guarda `fecha_nacimiento` y no `edad`:**
+
 - Un campo generado `stored` no puede usar `current_date`, porque la expresión no es inmutable; PostgreSQL lo rechaza.
 - Un `check` tampoco puede usar `current_date` por el mismo motivo.
 - Guardar la edad obligaría a recalcularla cada cumpleaños con un proceso programado.
@@ -377,6 +378,7 @@ alter table public.miembros_conversacion
     add constraint fk_miembros_ultimo_leido
     foreign key (ultimo_mensaje_leido_id) references public.mensajes (id);
 ```
+
 - Salida del administrador: el servicio asigna `rol = 'admin'` al integrante activo con `unido_en` más antiguo, en la misma transacción (Q21, Q47).
 - «Salir y eliminar» no borra la membresía ni el grupo: fija `salido_en` y marca la preferencia de ocultación (Q30).
 - Al salir el último integrante: se archiva la conversación, se cierran las encuestas abiertas y `administrador_id` queda en `null` (Q45, Q63).
@@ -703,24 +705,24 @@ create index ix_auditoria_conversacion
 
 Las políticas completas se documentan en `authorization-matrix.md`. Resumen por tabla:
 
-| Tabla | Lectura | Escritura |
-|---|---|---|
-| `perfiles` | Solo backend (`chatly_app`); el navegador no consulta la tabla ni la vista | Solo backend; el perfil propio pasa por el servicio |
-| `contactos_usuario` | Nadie directamente; solo `buscar_usuario_por_correo` | Servicio, en la misma transacción del perfil |
-| `conversaciones` | Quien tenga al menos un periodo de membresía | Creación por el actor; edición por el administrador activo |
-| `miembros_conversacion` | Miembros con cualquier periodo en esa conversación | Servicio; el administrador añade/expulsa, el usuario sale |
-| `preferencias_conversacion` | Solo el propio usuario | Solo el propio usuario |
-| `mensajes` | Miembros cuyo periodo cubre `creado_en` | Miembros activos; edición/borrado solo del autor activo |
-| `versiones_mensaje` | Solo backend (`chatly_app`) | Solo backend |
-| `reacciones_mensaje` | Miembros cuyo periodo cubre el mensaje | Miembro activo, solo su reacción |
-| `encuestas` | Miembros con periodo visible | Miembro activo; edición/cierre según Q88–Q108 |
-| `opciones_encuesta` | Igual que `encuestas` | Solo backend, validado por servicio |
-| `votos_encuesta` | Igual que `encuestas` | Miembro activo mientras la encuesta esté abierta |
-| `categorias_interes`, `intereses` | Solo backend; lectura servida por API | Solo administración del catálogo mediante migraciones/datos de aplicación |
-| `intereses_usuario` | Solo backend; nunca se consulta directamente desde el navegador | Servicio autenticado; solo modifica los intereses del actor |
-| `intereses_conversacion` | Solo backend; la API filtra por descubribilidad | Solo administrador activo del grupo a través del servicio |
-| `solicitudes_union` | Solo backend; actor solicitante o administrador del grupo según operación | Servicio; actor autenticado crea su solicitud y administrador resuelve la de su grupo |
-| `registros_auditoria` | Nadie desde la app (solo herramientas administrativas) | Solo backend, insert |
+| Tabla                             | Lectura                                                                    | Escritura                                                                             |
+| --------------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `perfiles`                        | Solo backend (`chatly_app`); el navegador no consulta la tabla ni la vista | Solo backend; el perfil propio pasa por el servicio                                   |
+| `contactos_usuario`               | Nadie directamente; solo `buscar_usuario_por_correo`                       | Servicio, en la misma transacción del perfil                                          |
+| `conversaciones`                  | Quien tenga al menos un periodo de membresía                               | Creación por el actor; edición por el administrador activo                            |
+| `miembros_conversacion`           | Miembros con cualquier periodo en esa conversación                         | Servicio; el administrador añade/expulsa, el usuario sale                             |
+| `preferencias_conversacion`       | Solo el propio usuario                                                     | Solo el propio usuario                                                                |
+| `mensajes`                        | Miembros cuyo periodo cubre `creado_en`                                    | Miembros activos; edición/borrado solo del autor activo                               |
+| `versiones_mensaje`               | Solo backend (`chatly_app`)                                                | Solo backend                                                                          |
+| `reacciones_mensaje`              | Miembros cuyo periodo cubre el mensaje                                     | Miembro activo, solo su reacción                                                      |
+| `encuestas`                       | Miembros con periodo visible                                               | Miembro activo; edición/cierre según Q88–Q108                                         |
+| `opciones_encuesta`               | Igual que `encuestas`                                                      | Solo backend, validado por servicio                                                   |
+| `votos_encuesta`                  | Igual que `encuestas`                                                      | Miembro activo mientras la encuesta esté abierta                                      |
+| `categorias_interes`, `intereses` | Solo backend; lectura servida por API                                      | Solo administración del catálogo mediante migraciones/datos de aplicación             |
+| `intereses_usuario`               | Solo backend; nunca se consulta directamente desde el navegador            | Servicio autenticado; solo modifica los intereses del actor                           |
+| `intereses_conversacion`          | Solo backend; la API filtra por descubribilidad                            | Solo administrador activo del grupo a través del servicio                             |
+| `solicitudes_union`               | Solo backend; actor solicitante o administrador del grupo según operación  | Servicio; actor autenticado crea su solicitud y administrador resuelve la de su grupo |
+| `registros_auditoria`             | Nadie desde la app (solo herramientas administrativas)                     | Solo backend, insert                                                                  |
 
 - El navegador no recibe `select` sobre `perfiles` ni sobre `app.perfiles_publicos`; ambas son de uso del backend. Los datos públicos del perfil se sirven por la API y `fecha_nacimiento` solo aparece en la respuesta del perfil propio.
 
@@ -842,30 +844,33 @@ order by o.posicion;
 
 ## 15. Migraciones (orden propuesto)
 
-| Revisión | Contenido |
-|---|---|
-| `0001_infra` | Esquema `app`, función `current_actor_id()`, convenciones y extensiones necesarias |
-| `0002_perfiles` | `perfiles`, `contactos_usuario`, vista `app.perfiles_publicos`, trigger de edad, función `app.buscar_usuario_por_correo` **(aplicada)** |
-| `0003_conversaciones` | `conversaciones`, `miembros_conversacion`, `preferencias_conversacion` |
-| `0004_mensajes` | `mensajes`, `versiones_mensaje`, `reacciones_mensaje`, trigger de actividad y FK `miembros_conversacion.ultimo_mensaje_leido_id` |
-| `0005_identidad_rol` | `app.current_actor_id()` `SECURITY DEFINER`, `revoke authenticated from chatly_app` y `noinherit` |
-| `0005a_alias_exists` | Función `app.alias_exists(text)` `SECURITY DEFINER` para comprobar el alias antes del registro |
-| `0005b_intereses` | Catálogo de intereses (`categorias_interes`, `intereses`), selección personal (`intereses_usuario`), `perfiles.visibilidad_publica`, `app.catalogo_intereses()` `SECURITY DEFINER`, RLS y grants **(aplicada)** |
-| `0006_auditoria` | `registros_auditoria`, sus índices, RLS de solo inserción y grants mínimos |
-| `0007_rls` | Funciones de autorización (`app.is_verified_actor`, `app.has_membership`, `app.has_period`, `app.is_active_member`, `app.is_active_admin`, `app.can_bootstrap_membership`), políticas RLS y grants de `conversaciones`, `miembros_conversacion`, `preferencias_conversacion`, `mensajes`, `versiones_mensaje` y `reacciones_mensaje`; trigger de protección de periodos y `SECURITY DEFINER` en `tocar_actividad_conversacion` |
-| `0008_auth_sync` | Trigger de sincronización de `correo_verificado_en` (con guardia si `auth.users` no existe) y backfill |
-| `0009_encuestas` | `encuestas`, `opciones_encuesta`, `votos_encuesta`, RLS/grants, publicación Realtime y cierre automático al archivar (encadenada tras `0011_realtime`) |
-| `0010_grants` | Rol `chatly_app`, privilegios mínimos globales, `security_invoker` de la vista y `revoke` de `anon`/`authenticated` |
-| `0011_realtime` | Publicación `supabase_realtime` y políticas de `realtime.messages` |
-| `0012_storage` | Bucket `avatars`, políticas de Storage y límites de tamaño/tipo |
+| Revisión              | Contenido                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `0001_infra`          | Esquema `app`, función `current_actor_id()`, convenciones y extensiones necesarias                                                                                                                                                                                                                                                                                                                                             |
+| `0002_perfiles`       | `perfiles`, `contactos_usuario`, vista `app.perfiles_publicos`, trigger de edad, función `app.buscar_usuario_por_correo` **(aplicada)**                                                                                                                                                                                                                                                                                        |
+| `0003_conversaciones` | `conversaciones`, `miembros_conversacion`, `preferencias_conversacion`                                                                                                                                                                                                                                                                                                                                                         |
+| `0004_mensajes`       | `mensajes`, `versiones_mensaje`, `reacciones_mensaje`, trigger de actividad y FK `miembros_conversacion.ultimo_mensaje_leido_id`                                                                                                                                                                                                                                                                                               |
+| `0005_identidad_rol`  | `app.current_actor_id()` `SECURITY DEFINER`, `revoke authenticated from chatly_app` y `noinherit`                                                                                                                                                                                                                                                                                                                              |
+| `0005a_alias_exists`  | Función `app.alias_exists(text)` `SECURITY DEFINER` para comprobar el alias antes del registro                                                                                                                                                                                                                                                                                                                                 |
+| `0005b_intereses`     | Catálogo de intereses (`categorias_interes`, `intereses`), selección personal (`intereses_usuario`), `perfiles.visibilidad_publica`, `app.catalogo_intereses()` `SECURITY DEFINER`, RLS y grants **(aplicada)**                                                                                                                                                                                                                |
+| `0006_auditoria`      | `registros_auditoria`, sus índices, RLS de solo inserción y grants mínimos                                                                                                                                                                                                                                                                                                                                                     |
+| `0007_rls`            | Funciones de autorización (`app.is_verified_actor`, `app.has_membership`, `app.has_period`, `app.is_active_member`, `app.is_active_admin`, `app.can_bootstrap_membership`), políticas RLS y grants de `conversaciones`, `miembros_conversacion`, `preferencias_conversacion`, `mensajes`, `versiones_mensaje` y `reacciones_mensaje`; trigger de protección de periodos y `SECURITY DEFINER` en `tocar_actividad_conversacion` |
+| `0008_auth_sync`      | Trigger de sincronización de `correo_verificado_en` (con guardia si `auth.users` no existe) y backfill                                                                                                                                                                                                                                                                                                                         |
+| `0009_encuestas`      | `encuestas`, `opciones_encuesta`, `votos_encuesta`, RLS/grants, publicación Realtime y cierre automático al archivar (encadenada tras `0011_realtime`)                                                                                                                                                                                                                                                                         |
+| `0010_grants`         | Rol `chatly_app`, privilegios mínimos globales, `security_invoker` de la vista y `revoke` de `anon`/`authenticated`                                                                                                                                                                                                                                                                                                            |
+| `0011_realtime`       | Publicación `supabase_realtime` y políticas de `realtime.messages`                                                                                                                                                                                                                                                                                                                                                             |
+
 | `0013_descubrimiento_social` | Descubribilidad y descripción de grupos, intereses de grupos (`intereses_conversacion`), solicitudes de unión, índices, reglas transaccionales, RLS y grants **(aplicada)** |
 | `0014_rls_chat_directo` | Función `app.can_seed_direct_membership` y políticas RLS del chat directo (aplicada; ocupa la numeración que §15 reservaba a la migración social) |
 | `0015_lecturas_membresia` | `ultimo_mensaje_leido_id`/`ultimo_leido_en` en `miembros_conversacion` y lecturas por periodo (aplicada) |
 | `0016_social_cron` | RLS de descubrimiento (`conversaciones_select_backend_descubribles`, intereses de terceros, `solicitudes_update_resolucion`), funciones `app.discoverable_group_member_count`, `app.shared_interests_for_join_request`, `app.resolve_pending_request_after_joining_other_group` y `app.expire_pending_join_requests`, job de `pg_cron` cada 15 minutos y endurecimiento de funciones trigger **(aplicada)** |
+| `0012_storage` | Bucket `avatars`, políticas de Storage y límites de tamaño/tipo. Revisión encadenada después de `0016_social_cron`; **aplicada y probada (downgrade/upgrade) en Supabase el 2026-12-02** |
 
 > **Cambio de orden (2026-11-15):** el bloque original `0006_encuestas` → `0009_grants` se renumeró a `0006_auditoria` → `0009_encuestas`, y `0012_auth_sync` pasó a `0008_auth_sync`. Motivo: la API de conversaciones y mensajes necesita auditoría, políticas RLS, grants y el espejo de verificación **antes** de empezar, mientras que las encuestas no bloquean a nadie. Ninguna de las revisiones movidas estaba aplicada (`alembic_version` estaba en `0005b_intereses`), así que la renumeración no rompe entornos. Los prefijos numéricos siguen coincidiendo con el orden de ejecución.
 >
 > Las políticas y grants de chat viven juntos en `0007_rls` a propósito: con RLS activa y sin `GRANT` la aplicación recibe `42501`; con `GRANT` y sin políticas recibe cero filas. Separarlas abre una ventana en la que el backend no puede consultar nada.
+
+`0012_storage` conserva su identificador acordado, pero su `down_revision` es `0016_social_cron`; por tanto se ejecuta después de esa revisión, no por el orden lexicográfico del nombre. A fecha 2026-12-02 está aplicada y probada con downgrade/upgrade en Supabase; es el head actual de Alembic.
 
 Cada migración incluye su prueba de `upgrade`/`downgrade` y se revisa por dos integrantes (A y B).
 
@@ -901,7 +906,6 @@ Sin pendientes sobre edad y género. Las reglas quedaron cerradas así:
 6. Búsqueda por alias: mínimo 2 caracteres y sin incluir al propio usuario.
 
 Sin pendientes funcionales sobre el perfil.
-
 
 ---
 
@@ -1159,19 +1163,19 @@ Reglas:
 
 Todas las operaciones siguientes deben ejecutarse en una transacción de base de datos. La aplicación no debe implementar estas reglas como validaciones visuales solamente.
 
-| Operación | Regla transaccional |
-|---|---|
-| Reemplazar intereses personales | Bloquear la fila `perfiles` del actor; validar catálogo y máximo de 10; reemplazar `intereses_usuario`; auditar. |
-| Cambiar intereses de grupo | Bloquear `conversaciones`; comprobar administrador activo; validar que sea grupo y máximo 5; reemplazar `intereses_conversacion`; auditar. |
-| Activar descubribilidad | Bloquear `conversaciones`; comprobar descripción 10–300 e intereses 1–5; establecer `es_descubrible = true`. |
-| Crear solicitud | Expirar solicitudes vencidas del actor; comprobar grupo descubrible, capacidad, membresía, cooldown y ausencia de otra pendiente; insertar. El índice único parcial protege concurrencia. |
-| Aceptar solicitud | Bloquear primero la fila del grupo (`SELECT ... FOR UPDATE`) y después la solicitud; comprobar estado, vencimiento, visibilidad y plazas; insertar membresía y cambiar solicitud a `accepted` atómicamente. |
-| Aceptar cuando está completo | No insertar membresía; cambiar solicitud a `rejected` con `motivo_resolucion = 'group_full'`. |
-| Añadir directamente al mismo grupo | Crear una sola membresía y pasar la solicitud pendiente del usuario para ese grupo a `accepted` con `direct_add_same_group`. |
-| Añadir a otro grupo | Crear la membresía y rechazar la solicitud pendiente global del usuario con `joined_other_group`. |
-| Alcanzar diez integrantes | Tras una incorporación que completa el grupo, rechazar las demás solicitudes pendientes del grupo con `group_full`. |
-| Volver a privado | Establecer `es_descubrible = false` y rechazar las solicitudes pendientes del grupo con `group_private`. |
-| Expirar solicitudes | Ejecutar `app.expire_pending_join_requests()` como `chatly_app` desde `pg_cron`; solo `pending` con `vence_en <= now()`; auditar y publicar `join_request.resolved`. |
+| Operación                          | Regla transaccional                                                                                                                                                                                         |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Reemplazar intereses personales    | Bloquear la fila `perfiles` del actor; validar catálogo y máximo de 10; reemplazar `intereses_usuario`; auditar.                                                                                            |
+| Cambiar intereses de grupo         | Bloquear `conversaciones`; comprobar administrador activo; validar que sea grupo y máximo 5; reemplazar `intereses_conversacion`; auditar.                                                                  |
+| Activar descubribilidad            | Bloquear `conversaciones`; comprobar descripción 10–300 e intereses 1–5; establecer `es_descubrible = true`.                                                                                                |
+| Crear solicitud                    | Expirar solicitudes vencidas del actor; comprobar grupo descubrible, capacidad, membresía, cooldown y ausencia de otra pendiente; insertar. El índice único parcial protege concurrencia.                   |
+| Aceptar solicitud                  | Bloquear primero la fila del grupo (`SELECT ... FOR UPDATE`) y después la solicitud; comprobar estado, vencimiento, visibilidad y plazas; insertar membresía y cambiar solicitud a `accepted` atómicamente. |
+| Aceptar cuando está completo       | No insertar membresía; cambiar solicitud a `rejected` con `motivo_resolucion = 'group_full'`.                                                                                                               |
+| Añadir directamente al mismo grupo | Crear una sola membresía y pasar la solicitud pendiente del usuario para ese grupo a `accepted` con `direct_add_same_group`.                                                                                |
+| Añadir a otro grupo                | Crear la membresía y rechazar la solicitud pendiente global del usuario con `joined_other_group`.                                                                                                           |
+| Alcanzar diez integrantes          | Tras una incorporación que completa el grupo, rechazar las demás solicitudes pendientes del grupo con `group_full`.                                                                                         |
+| Volver a privado                   | Establecer `es_descubrible = false` y rechazar las solicitudes pendientes del grupo con `group_private`.                                                                                                    |
+| Expirar solicitudes                | Ejecutar `app.expire_pending_join_requests()` como `chatly_app` desde `pg_cron`; solo `pending` con `vence_en <= now()`; auditar y publicar `join_request.resolved`.                                        |
 
 El límite de diez integrantes ya se valida bloqueando la fila de `conversaciones`; todas las vías nuevas de incorporación deben reutilizar ese mecanismo (Q8, Q130, Q176). El orden de bloqueos debe mantenerse igual en todos los servicios para reducir interbloqueos.
 

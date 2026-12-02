@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from Chatly.backend.core.errors import ConflictError, ErrorCode, NotFoundError
 from Chatly.backend.database.session import actor_transaction, get_app_session_factory
+from Chatly.backend.integrations.supabase.storage import get_storage_client
 from Chatly.backend.repositories.interest_repository import get_interest_repository
 from Chatly.backend.schemas.profile import (
     InterestTagDTO,
@@ -250,7 +251,7 @@ class ProfileRepository:
             for row in rows
             if row.interes_id is not None
         ]
-        return ProfileMeDTO(
+        profile = ProfileMeDTO(
             id=str(first.id),
             email=email or "",
             email_verified=bool(first.correo_verificado),
@@ -266,6 +267,8 @@ class ProfileRepository:
             interests=interests,
             created_at=first.creado_en,
         )
+        urls = await get_storage_client().resolve_avatar_urls([profile.avatar_url])
+        return profile.model_copy(update={"avatar_url": urls.get(profile.avatar_url or "")})
 
     async def update_me(self, user_id: str, change: ProfileUpdateRequest) -> None:
         """Actualiza los campos presentes de `PATCH /api/me` (§5.2) y audita (Q43).
@@ -335,6 +338,70 @@ class ProfileRepository:
                 entidad_id=user_id,
                 antes={column: viejo for column, (viejo, _) in cambios.items()},
                 despues={column: nuevo for column, (_, nuevo) in cambios.items()},
+            )
+
+    async def update_avatar(self, user_id: str, object_path: str) -> None:
+        """Actualiza la referencia al avatar y registra el cambio en auditoría."""
+        async with actor_transaction(UUID(user_id)) as session:
+            row = (
+                await session.execute(
+                    text(
+                        "select ruta_avatar from public.perfiles "
+                        "where id = :id and eliminado_en is null for update"
+                    ),
+                    {"id": user_id},
+                )
+            ).first()
+            if row is None:
+                raise NotFoundError()
+            if row.ruta_avatar == object_path:
+                return
+            await session.execute(
+                text(
+                    "update public.perfiles set ruta_avatar = :ruta_avatar, "
+                    "actualizado_en = now() where id = :id and eliminado_en is null"
+                ),
+                {"ruta_avatar": object_path, "id": user_id},
+            )
+            await _registrar_auditoria(
+                session,
+                accion="perfil_actualizado",
+                tipo_entidad="perfiles",
+                entidad_id=user_id,
+                antes={"ruta_avatar": row.ruta_avatar},
+                despues={"ruta_avatar": object_path},
+            )
+
+    async def clear_avatar(self, user_id: str) -> None:
+        """Elimina la referencia al avatar sin borrar el objeto almacenado."""
+        async with actor_transaction(UUID(user_id)) as session:
+            row = (
+                await session.execute(
+                    text(
+                        "select ruta_avatar from public.perfiles "
+                        "where id = :id and eliminado_en is null for update"
+                    ),
+                    {"id": user_id},
+                )
+            ).first()
+            if row is None:
+                raise NotFoundError()
+            if row.ruta_avatar is None:
+                return
+            await session.execute(
+                text(
+                    "update public.perfiles set ruta_avatar = null, actualizado_en = now() "
+                    "where id = :id and eliminado_en is null"
+                ),
+                {"id": user_id},
+            )
+            await _registrar_auditoria(
+                session,
+                accion="perfil_actualizado",
+                tipo_entidad="perfiles",
+                entidad_id=user_id,
+                antes={"ruta_avatar": row.ruta_avatar},
+                despues={"ruta_avatar": None},
             )
 
     async def replace_interests(self, user_id: str, interest_ids: list[UUID]) -> None:
@@ -410,11 +477,18 @@ class ProfileRepository:
                         {"actor_id": actor_id, "patron": f"%{escaped}%"},
                     )
                 ).all()
-        return [
+        results = [
             UserSearchResultDTO(
                 id=str(row[0]), alias=row[1], display_name=row[2], avatar_url=row[3]
             )
             for row in rows
+        ]
+        urls = await get_storage_client().resolve_avatar_urls(
+            [result.avatar_url for result in results]
+        )
+        return [
+            result.model_copy(update={"avatar_url": urls.get(result.avatar_url or "")})
+            for result in results
         ]
 
     async def is_verified(self, user_id: str) -> bool:

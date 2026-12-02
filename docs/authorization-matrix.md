@@ -14,16 +14,16 @@ Este documento amplía la matriz original para contemplar perfiles públicos, in
 
 ## 1. Sujetos, roles e identidad
 
-| Sujeto | Rol PostgreSQL / contexto | Identidad | Acceso |
-|---|---|---|---|
-| Visitante | `anon` | Ninguna | `/api/health`, registro, login, confirmación y recuperación. Sin lectura de tablas de negocio. |
-| Usuario autenticado no verificado | `authenticated` en Realtime/Storage; `chatly_app` en API | JWT válido, pero `perfiles.correo_verificado_en IS NULL` | Puede gestionar su perfil propio y completar el registro. No puede utilizar chats ni Descubrir. |
-| Usuario autenticado y verificado | `authenticated` en Realtime/Storage; `chatly_app` en API | JWT válido y correo confirmado | Puede utilizar chats, búsquedas, Descubrir, perfiles e intereses según visibilidad y reglas de cada recurso. |
-| Backend | `chatly_app` | `app.current_actor_id()` establecido por transacción | Acceso de negocio sujeto a RLS y a las reglas de servicio. Nunca tiene `BYPASSRLS` ni es propietario de las tablas. |
-| Job de expiración | `pg_cron` ejecutado como `chatly_app` | Sin suplantar a un usuario; `resuelta_por = NULL` | Solo puede expirar solicitudes cuyo vencimiento ya ocurrió. No tiene permisos generales de administración. |
-| Migraciones y semillas | Rol propietario/administrativo controlado | Credenciales de despliegue | DDL, políticas, catálogo inicial de intereses y datos demo. No se utiliza en las peticiones normales. |
-| Realtime | `authenticated` con claims del JWT | `auth.uid()` | Acceso a topics privados mediante RLS de `realtime.messages`; Postgres Changes queda además limitado por RLS de las tablas fuente. |
-| Publicador Realtime del servidor | Función SQL `app.publish_social_event(...)` | `SECURITY DEFINER` propiedad del rol de migraciones | Publica Broadcast privados de notificación e invalidación con `EXECUTE` solo a `chatly_app`. No se usa una credencial secreta en el backend. |
+| Sujeto                            | Rol PostgreSQL / contexto                                | Identidad                                                | Acceso                                                                                                                                       |
+| --------------------------------- | -------------------------------------------------------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Visitante                         | `anon`                                                   | Ninguna                                                  | `/api/health`, registro, login, confirmación y recuperación. Sin lectura de tablas de negocio.                                               |
+| Usuario autenticado no verificado | `authenticated` en Realtime/Storage; `chatly_app` en API | JWT válido, pero `perfiles.correo_verificado_en IS NULL` | Puede gestionar su perfil propio y completar el registro. No puede utilizar chats ni Descubrir.                                              |
+| Usuario autenticado y verificado  | `authenticated` en Realtime/Storage; `chatly_app` en API | JWT válido y correo confirmado                           | Puede utilizar chats, búsquedas, Descubrir, perfiles e intereses según visibilidad y reglas de cada recurso.                                 |
+| Backend                           | `chatly_app`                                             | `app.current_actor_id()` establecido por transacción     | Acceso de negocio sujeto a RLS y a las reglas de servicio. Nunca tiene `BYPASSRLS` ni es propietario de las tablas.                          |
+| Job de expiración                 | `pg_cron` ejecutado como `chatly_app`                    | Sin suplantar a un usuario; `resuelta_por = NULL`        | Solo puede expirar solicitudes cuyo vencimiento ya ocurrió. No tiene permisos generales de administración.                                   |
+| Migraciones y semillas            | Rol propietario/administrativo controlado                | Credenciales de despliegue                               | DDL, políticas, catálogo inicial de intereses y datos demo. No se utiliza en las peticiones normales.                                        |
+| Realtime                          | `authenticated` con claims del JWT                       | `auth.uid()`                                             | Acceso a topics privados mediante RLS de `realtime.messages`; Postgres Changes queda además limitado por RLS de las tablas fuente.           |
+| Publicador Realtime del servidor  | Función SQL `app.publish_social_event(...)`              | `SECURITY DEFINER` propiedad del rol de migraciones      | Publica Broadcast privados de notificación e invalidación con `EXECUTE` solo a `chatly_app`. No se usa una credencial secreta en el backend. |
 
 ### Reglas transversales
 
@@ -42,40 +42,40 @@ Este documento amplía la matriz original para contemplar perfiles públicos, in
 
 ### 2.1 Estado de verificación
 
-| Estado | Condición | Chats | Descubrir |
-|---|---|---|---|
-| No verificado | `perfiles.correo_verificado_en IS NULL` | No puede leer ni escribir chats | No puede consultar personas ni grupos descubribles |
-| Verificado | `perfiles.correo_verificado_en IS NOT NULL` y perfil no eliminado | Según membresía | Puede utilizar personas, grupos y solicitudes según las reglas siguientes |
+| Estado        | Condición                                                         | Chats                           | Descubrir                                                                 |
+| ------------- | ----------------------------------------------------------------- | ------------------------------- | ------------------------------------------------------------------------- |
+| No verificado | `perfiles.correo_verificado_en IS NULL`                           | No puede leer ni escribir chats | No puede consultar personas ni grupos descubribles                        |
+| Verificado    | `perfiles.correo_verificado_en IS NOT NULL` y perfil no eliminado | Según membresía                 | Puede utilizar personas, grupos y solicitudes según las reglas siguientes |
 
 ### 2.2 Estado de un actor respecto a una conversación
 
-| Estado | Condición | Puede leer | Puede escribir |
-|---|---|---|---|
-| Miembro activo | `unido_en <= now()` y `salido_en IS NULL` | Mensajes de su periodo activo y periodos anteriores propios | Sí, según su rol y las reglas de cada recurso |
-| Antiguo miembro | Tiene uno o más periodos cerrados | Solo mensajes cuyo `creado_en` cae dentro de uno de sus periodos | No |
-| Expulsado | Periodo cerrado con `estado = 'removed'` | Solo mensajes de sus periodos anteriores | No |
-| Reincorporado | Tiene varios periodos y uno activo | Periodos anteriores + actual; nunca el intervalo ausente | Sí durante el periodo activo |
-| Ajeno | No tiene periodos de membresía | Nada del contenido de la conversación | Nada |
-| Solicitante de grupo | Tiene una solicitud pendiente para un grupo descubrible | Información pública del grupo y su propia solicitud pendiente | No puede editar/cancelar la solicitud; puede esperar resolución o caducidad |
+| Estado               | Condición                                               | Puede leer                                                       | Puede escribir                                                              |
+| -------------------- | ------------------------------------------------------- | ---------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Miembro activo       | `unido_en <= now()` y `salido_en IS NULL`               | Mensajes de su periodo activo y periodos anteriores propios      | Sí, según su rol y las reglas de cada recurso                               |
+| Antiguo miembro      | Tiene uno o más periodos cerrados                       | Solo mensajes cuyo `creado_en` cae dentro de uno de sus periodos | No                                                                          |
+| Expulsado            | Periodo cerrado con `estado = 'removed'`                | Solo mensajes de sus periodos anteriores                         | No                                                                          |
+| Reincorporado        | Tiene varios periodos y uno activo                      | Periodos anteriores + actual; nunca el intervalo ausente         | Sí durante el periodo activo                                                |
+| Ajeno                | No tiene periodos de membresía                          | Nada del contenido de la conversación                            | Nada                                                                        |
+| Solicitante de grupo | Tiene una solicitud pendiente para un grupo descubrible | Información pública del grupo y su propia solicitud pendiente    | No puede editar/cancelar la solicitud; puede esperar resolución o caducidad |
 
 ### 2.3 Visibilidad de personas
 
-| Configuración | Recomendaciones | Búsqueda directa | Intereses visibles en perfil |
-|---|---|---|---|
-| `visibilidad_publica = true` | Puede aparecer si tiene al menos un interés y cumple los demás filtros | Sí | Sí, para usuarios verificados |
-| `visibilidad_publica = false` | No aparece | Sí, por alias o correo exacto | No; se mantienen nombre, alias y fotografía en la búsqueda directa |
-| Sin intereses | No aparece en recomendaciones | Sí | La lista propia puede consultarse; no genera recomendaciones |
+| Configuración                 | Recomendaciones                                                        | Búsqueda directa              | Intereses visibles en perfil                                       |
+| ----------------------------- | ---------------------------------------------------------------------- | ----------------------------- | ------------------------------------------------------------------ |
+| `visibilidad_publica = true`  | Puede aparecer si tiene al menos un interés y cumple los demás filtros | Sí                            | Sí, para usuarios verificados                                      |
+| `visibilidad_publica = false` | No aparece                                                             | Sí, por alias o correo exacto | No; se mantienen nombre, alias y fotografía en la búsqueda directa |
+| Sin intereses                 | No aparece en recomendaciones                                          | Sí                            | La lista propia puede consultarse; no genera recomendaciones       |
 
 El campo de API `is_public` corresponde a la columna `perfiles.visibilidad_publica`. La preferencia de perfil no cambia la visibilidad de los grupos que administra.
 
 ### 2.4 Visibilidad de grupos
 
-| Estado | Quién puede consultar | Qué puede consultar |
-|---|---|---|
-| Grupo privado (`es_descubrible = false`) | Miembros/antiguos miembros según sus permisos de conversación | Detalle de conversación y contenido según periodo de membresía |
-| Grupo descubrible (`es_descubrible = true`) | Miembros y usuarios verificados externos | Externos: nombre, descripción, intereses, cantidad de integrantes y plazas; nunca lista de miembros ni mensajes |
-| Grupo archivado | Usuarios con historial de membresía, según su periodo | Historial permitido en solo lectura; nunca aparece en Descubrir |
-| Grupo completo | Usuarios verificados externos | La misma información pública, con `Grupo completo`; no admite nuevas solicitudes |
+| Estado                                      | Quién puede consultar                                         | Qué puede consultar                                                                                             |
+| ------------------------------------------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Grupo privado (`es_descubrible = false`)    | Miembros/antiguos miembros según sus permisos de conversación | Detalle de conversación y contenido según periodo de membresía                                                  |
+| Grupo descubrible (`es_descubrible = true`) | Miembros y usuarios verificados externos                      | Externos: nombre, descripción, intereses, cantidad de integrantes y plazas; nunca lista de miembros ni mensajes |
+| Grupo archivado                             | Usuarios con historial de membresía, según su periodo         | Historial permitido en solo lectura; nunca aparece en Descubrir                                                 |
+| Grupo completo                              | Usuarios verificados externos                                 | La misma información pública, con `Grupo completo`; no admite nuevas solicitudes                                |
 
 El campo de API `is_discoverable` corresponde a `conversaciones.es_descubrible`.
 
@@ -490,30 +490,30 @@ grant execute on function app.publish_social_event(text, uuid, jsonb) to chatly_
 
 Leyenda: **Sí** = permitido con sus reglas; **No** = denegado; **Período** = filas dentro de periodos de membresía; **Propio** = únicamente datos del actor; **Admin** = administrador activo del grupo.
 
-| Operación | Verificado | No verificado | Miembro activo | Antiguo / expulsado | Ajeno |
-|---|---:|---:|---:|---:|---:|
-| Consultar perfil propio | Sí | Sí | — | — | — |
-| Editar perfil propio | Sí | Sí | — | — | — |
-| Cambiar `visibilidad_publica` | Propio | Propio | — | — | — |
-| Consultar intereses propios | Sí | Sí, en su registro/perfil propio | — | — | — |
-| Consultar intereses de otro perfil | Si el perfil objetivo está verificado y `visibilidad_publica = true` | No | — | — | — |
-| Aparecer en recomendaciones de personas | Si el perfil objetivo está verificado, es público, tiene intereses y cumple filtros | No | — | — | — |
-| Buscar usuario por alias/correo | Sí | No | — | — | — |
-| Ver grupo descubrible | Sí | No | Sí | Si tiene historial de membresía | No si es privado |
-| Ver lista de integrantes de un grupo | No si es externo | No | Sí | Solo mediante el detalle autorizado de conversación, según API | No |
-| Ver mensajes de grupo | No si es externo | No | Período | Período | No |
-| Configurar descubribilidad/intereses del grupo | — | — | Admin | No | No |
-| Crear solicitud de unión | Sí | No | Si no es miembro | Si no es miembro | — |
-| Ver su solicitud pendiente | Propio | No | Propio | Propio | — |
-| Listar solicitudes recibidas | Admin del grupo | No | Admin | No | No |
-| Aceptar/rechazar solicitud | Admin | No | Admin | No | No |
-| Cancelar solicitud propia | No | No | No | No | — |
-| Ver historial «Mis solicitudes» | No hay interfaz | No | No hay interfaz | No hay interfaz | — |
-| Enviar mensaje/reaccionar/votar | — | — | Sí, según reglas | No | No |
-| Enviar `typing` | — | — | Sí | No | No |
-| Publicar presencia propia | Sí | No | — | — | — |
-| Ver presencia de otro usuario | Si ambos perfiles están verificados y el objetivo es público | No | — | — | — |
-| Leer auditoría | No desde la app | No | — | — | — |
+| Operación                                      |                                                                          Verificado |                    No verificado |   Miembro activo |                                            Antiguo / expulsado |            Ajeno |
+| ---------------------------------------------- | ----------------------------------------------------------------------------------: | -------------------------------: | ---------------: | -------------------------------------------------------------: | ---------------: |
+| Consultar perfil propio                        |                                                                                  Sí |                               Sí |                — |                                                              — |                — |
+| Editar perfil propio                           |                                                                                  Sí |                               Sí |                — |                                                              — |                — |
+| Cambiar `visibilidad_publica`                  |                                                                              Propio |                           Propio |                — |                                                              — |                — |
+| Consultar intereses propios                    |                                                                                  Sí | Sí, en su registro/perfil propio |                — |                                                              — |                — |
+| Consultar intereses de otro perfil             |                Si el perfil objetivo está verificado y `visibilidad_publica = true` |                               No |                — |                                                              — |                — |
+| Aparecer en recomendaciones de personas        | Si el perfil objetivo está verificado, es público, tiene intereses y cumple filtros |                               No |                — |                                                              — |                — |
+| Buscar usuario por alias/correo                |                                                                                  Sí |                               No |                — |                                                              — |                — |
+| Ver grupo descubrible                          |                                                                                  Sí |                               No |               Sí |                                Si tiene historial de membresía | No si es privado |
+| Ver lista de integrantes de un grupo           |                                                                    No si es externo |                               No |               Sí | Solo mediante el detalle autorizado de conversación, según API |               No |
+| Ver mensajes de grupo                          |                                                                    No si es externo |                               No |          Período |                                                        Período |               No |
+| Configurar descubribilidad/intereses del grupo |                                                                                   — |                                — |            Admin |                                                             No |               No |
+| Crear solicitud de unión                       |                                                                                  Sí |                               No | Si no es miembro |                                               Si no es miembro |                — |
+| Ver su solicitud pendiente                     |                                                                              Propio |                               No |           Propio |                                                         Propio |                — |
+| Listar solicitudes recibidas                   |                                                                     Admin del grupo |                               No |            Admin |                                                             No |               No |
+| Aceptar/rechazar solicitud                     |                                                                               Admin |                               No |            Admin |                                                             No |               No |
+| Cancelar solicitud propia                      |                                                                                  No |                               No |               No |                                                             No |                — |
+| Ver historial «Mis solicitudes»                |                                                                     No hay interfaz |                               No |  No hay interfaz |                                                No hay interfaz |                — |
+| Enviar mensaje/reaccionar/votar                |                                                                                   — |                                — | Sí, según reglas |                                                             No |               No |
+| Enviar `typing`                                |                                                                                   — |                                — |               Sí |                                                             No |               No |
+| Publicar presencia propia                      |                                                                                  Sí |                               No |                — |                                                              — |                — |
+| Ver presencia de otro usuario                  |                        Si ambos perfiles están verificados y el objetivo es público |                               No |                — |                                                              — |                — |
+| Leer auditoría                                 |                                                                     No desde la app |                               No |                — |                                                              — |                — |
 
 **Aclaración sobre el perfil:** al desactivar `visibilidad_publica`, se ocultan los intereses y las recomendaciones. La búsqueda directa sigue mostrando nombre, alias y fotografía. La fecha de nacimiento exacta nunca se devuelve a terceros; la edad y el género siguen las reglas de `ProfilePublic` del contrato de API.
 
@@ -1443,12 +1443,12 @@ Realtime utiliza topics privados. La autorización de Broadcast y Presence se re
 
 ### 7.1 Topics y permisos
 
-| Topic | Suscripción permitida | Publicación permitida desde navegador |
-|---|---|---|
-| `conversation:<uuid>` | Usuario verificado con membresía activa en esa conversación | Solo Broadcast `typing`; no puede publicar `read`, eventos de solicitud ni eventos de sistema |
-| `presence:user:<uuid>` | El propio usuario; otros usuarios verificados si el perfil objetivo tiene `visibilidad_publica = true` | Solo el propietario del topic, para su propia presencia |
-| `notifications:user:<uuid>` | Solo el usuario cuyo UUID aparece en el topic | Ninguna; publica únicamente `app.publish_social_event` ejecutada por `chatly_app` |
-| `discover:global` | Usuarios autenticados y verificados | Ninguna; publica únicamente `app.publish_social_event` ejecutada por `chatly_app` |
+| Topic                       | Suscripción permitida                                                                                  | Publicación permitida desde navegador                                                         |
+| --------------------------- | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| `conversation:<uuid>`       | Usuario verificado con membresía activa en esa conversación                                            | Solo Broadcast `typing`; no puede publicar `read`, eventos de solicitud ni eventos de sistema |
+| `presence:user:<uuid>`      | El propio usuario; otros usuarios verificados si el perfil objetivo tiene `visibilidad_publica = true` | Solo el propietario del topic, para su propia presencia                                       |
+| `notifications:user:<uuid>` | Solo el usuario cuyo UUID aparece en el topic                                                          | Ninguna; publica únicamente `app.publish_social_event` ejecutada por `chatly_app`             |
+| `discover:global`           | Usuarios autenticados y verificados                                                                    | Ninguna; publica únicamente `app.publish_social_event` ejecutada por `chatly_app`             |
 
 ### 7.2 Políticas de `realtime.messages`
 
@@ -1549,13 +1549,13 @@ Las solicitudes se notifican mediante Broadcast privado con payload mínimo. Los
 
 ### 7.4 Topics sociales y payload mínimo
 
-| Evento | Destinatario | Información mínima |
-|---|---|---|
-| `join_request.created` | Administrador actual del grupo | `request_id`, `conversation_id`, `sent_at` |
-| `join_request.resolved` | Solicitante | `request_id`, `conversation_id`, `status`, `reason_code`, `sent_at` |
-| `conversation.access_revoked` | Usuario expulsado | `conversation_id`, `reason`, `sent_at` |
-| `discover.person_hidden` | Suscriptores de `discover:global` | `user_id`, `sent_at` |
-| `discover.group_unpublished` | Suscriptores de `discover:global` | `conversation_id`, `sent_at` |
+| Evento                        | Destinatario                      | Información mínima                                                  |
+| ----------------------------- | --------------------------------- | ------------------------------------------------------------------- |
+| `join_request.created`        | Administrador actual del grupo    | `request_id`, `conversation_id`, `sent_at`                          |
+| `join_request.resolved`       | Solicitante                       | `request_id`, `conversation_id`, `status`, `reason_code`, `sent_at` |
+| `conversation.access_revoked` | Usuario expulsado                 | `conversation_id`, `reason`, `sent_at`                              |
+| `discover.person_hidden`      | Suscriptores de `discover:global` | `user_id`, `sent_at`                                                |
+| `discover.group_unpublished`  | Suscriptores de `discover:global` | `conversation_id`, `sent_at`                                        |
 
 Los payloads no incluyen correo, contenido de mensajes, lista de integrantes ni intereses completos. El cliente vuelve a consultar los recursos autorizados por API. Los avisos son efímeros; PostgreSQL mantiene el estado definitivo de las solicitudes.
 
@@ -1600,7 +1600,7 @@ create policy avatars_insert_own on storage.objects
     for insert to authenticated
     with check (
         bucket_id = 'avatars'
-        and owner_id = (select auth.uid())
+        and owner_id = (select auth.uid())::text
         and (storage.foldername(name))[1] = (select auth.uid())::text
     );
 
@@ -1608,12 +1608,12 @@ create policy avatars_update_own on storage.objects
     for update to authenticated
     using (
         bucket_id = 'avatars'
-        and owner_id = (select auth.uid())
+        and owner_id = (select auth.uid())::text
         and (storage.foldername(name))[1] = (select auth.uid())::text
     )
     with check (
         bucket_id = 'avatars'
-        and owner_id = (select auth.uid())
+        and owner_id = (select auth.uid())::text
         and (storage.foldername(name))[1] = (select auth.uid())::text
     );
 
@@ -1621,12 +1621,16 @@ create policy avatars_delete_own on storage.objects
     for delete to authenticated
     using (
         bucket_id = 'avatars'
-        and owner_id = (select auth.uid())
+        and owner_id = (select auth.uid())::text
         and (storage.foldername(name))[1] = (select auth.uid())::text
     );
 ```
 
 El backend valida el objeto subido (tamaño y `content-type`) antes de actualizar `perfiles.ruta_avatar`. Los archivos anteriores se conservan en Storage; el perfil solo apunta al avatar vigente.
+
+`SUPABASE_SERVICE_ROLE_KEY` se reserva al backend y al seed para validar objetos y firmar URLs temporales; nunca se entrega al navegador. La subida directa usa el JWT del usuario y estas políticas `authenticated`.
+
+**Estado al 2026-12-02:** bucket privado y las cuatro políticas aplicados en Supabase y verificados (upgrade → downgrade → upgrade). `storage.objects.owner_id` es `text`, por eso las políticas comparan con `auth.uid()::text`. El downgrade requiere `storage.allow_delete_query='true'` por el trigger `storage.protect_delete` y solo borra el bucket si está vacío.
 
 ---
 
