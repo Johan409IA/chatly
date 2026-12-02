@@ -8,7 +8,7 @@ Rama: `feature/iteracion-9-storage-demo` desde `origin/develop`. Convenciones de
 - `0012_storage` **aplicada y probada en Supabase el 2026-12-02** (upgrade → downgrade → upgrade), con autorización de Johan. Bucket privado y 4 políticas verificados; es el head actual de Alembic.
 - Las lecturas de avatares degradan a `None` (iniciales) si Storage falla o está mal configurado; `POST /api/me/avatar` sigue fallando de forma dura.
 - `.env.example` ya documenta `SUPABASE_SERVICE_ROLE_KEY=` (solo backend/seed, nunca navegador).
-- Seed ejecutado dos veces contra Supabase sin duplicar: 10 cuentas verificadas, 3 grupos demo (10/4/3 integrantes), 4 solicitudes en estados distintos, 2 encuestas, mensajes y reacciones. SMTP, comprobación manual de UI y verificación post-deploy siguen pendientes.
+- Seed ejecutado dos veces contra Supabase sin duplicar: 10 cuentas verificadas, 3 grupos demo (10/4/3 integrantes), 4 solicitudes en estados distintos, 2 encuestas, mensajes y reacciones. Desplegada en Render el 2026-12-02 (`/api/health` 200; `/api/interests` 200; `/api/me/avatar` 401 sin sesión). SMTP y comprobación manual de UI siguen pendientes.
 
 ## Decisiones acordadas con Johan
 

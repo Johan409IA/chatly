@@ -14,7 +14,7 @@ Memoria del proyecto entre sesiones de agente. Máximo ~50 líneas.
 - **Iteración 7 (2026-12-01, fusionada en develop)**: Encuestas y votaciones (0009_encuestas, PollRepository, poll_card). E2E UI/multi-sesión diferido por Johan.
 - **Fix dev server `jsxDEV is not a function`**: `rxconfig.py` fuerza `NODE_ENV=development` en modo dev. `reflex export` en Windows exige `PYTHONIOENCODING=utf-8`.
 - Iteraciones 1–8 completadas (`alembic_version = 0016_social_cron`). Iteración 8 fusionada a `develop` y `main` y **desplegada en Render el 2026-12-02** (`/api/health` 200; `/api/discover/people` y `/api/profiles/{id}` existen y responden 401 sin sesión).
-- **Iteración 9 (2026-12-02, rama `feature/iteracion-9-storage-demo`)**: Storage/avatar, migración `0012_storage`, seed de 10 cuentas, UI y pruebas; 262 unit tests, Ruff y Reflex compile en verde. Migración aplicada y probada (upgrade→downgrade→upgrade) en Supabase: bucket privado 2 MB y 4 políticas `avatars_*_own`; head actual. Seed ejecutado dos veces sin duplicar (10 usuarios, 3 grupos demo, 4 solicitudes, 2 encuestas). Pendiente: SMTP, UI en vivo y verificación post-deploy.
+- **Iteración 9 (2026-12-02, rama `feature/iteracion-9-storage-demo`)**: Storage/avatar, migración `0012_storage`, seed de 10 cuentas, UI y pruebas; 262 unit tests, Ruff y Reflex compile en verde. Migración aplicada y probada (upgrade→downgrade→upgrade) en Supabase: bucket privado 2 MB y 4 políticas `avatars_*_own`; head actual. Seed ejecutado dos veces sin duplicar (10 usuarios, 3 grupos demo, 4 solicitudes, 2 encuestas). **Desplegada en Render el 2026-12-02** (`/api/health` 200, `/api/interests` 200, `/api/me/avatar` 401 sin sesión). Pendiente: SMTP y pruebas de UI en vivo.
 - **Hotfix crítico (2026-11-26, PRs #20/#21)**: aviso genérico de Reflex en inglés = excepción en un event handler; buscar `[Reflex Backend Exception]` en logs de Render.
 - **Iteración 4 (PRs #18, #35, #36)**: API de mensajes §7.2.1/§8, `POST /api/messages/direct` transaccional, buscador de personas.
 - **Fix RLS chat directo (PRs #24/#25, `0014_rls_chat_directo`)**: `RETURNING` exige pasar la política SELECT; diagnosticar RLS con psycopg + `set_config('app.current_user_id', uid, true)`.
@@ -38,6 +38,7 @@ Memoria del proyecto entre sesiones de agente. Máximo ~50 líneas.
 - **Política UPDATE sin USING matchea 0 filas** (silencioso): definir USING + WITH CHECK y probar el flujo completo bajo RLS.
 - **RLS + `SELECT ... FOR UPDATE`**: en PostgreSQL `FOR UPDATE` exige pasar tanto la política `SELECT` como la `UPDATE`.
 - **`INSERT ... RETURNING` en la primera membresía de un grupo falla bajo RLS**: `RETURNING` exige la política SELECT (`has_membership`) y el creador aún no es miembro. Insertar la membresía inicial sin `RETURNING`.
+- **Dockerfile de Render**: toda variable obligatoria de `Settings` necesita un marcador ficticio en el `RUN ... reflex export` o el build falla (p. ej. `SUPABASE_SERVICE_ROLE_KEY="build"`); el valor real llega en runtime.
 - Violación de RLS → `ProgrammingError` 42501; con RLS y sin GRANT la app recibe 42501, con GRANT y sin políticas 0 filas.
 - Un trigger que actualiza una tabla con RLS debe ser `SECURITY DEFINER`.
 - I/O síncrono (JWKS, engine) bloquea granian: warm-up en lifespan + `asyncio.to_thread`.
