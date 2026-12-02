@@ -30,6 +30,7 @@ RUN --mount=type=cache,target=/root/.bun/install/cache \
     TEST_DATABASE_URL="postgresql+psycopg://build:build@localhost:5432/build" \
     SUPABASE_URL="https://build.invalid" \
     SUPABASE_PUBLISHABLE_KEY="build" \
+    SUPABASE_SERVICE_ROLE_KEY="build" \
     SUPABASE_JWKS_URL="https://build.invalid/.well-known/jwks.json" \
     REFLEX_API_URL=${API_URL:-http://localhost:$PORT} reflex export --frontend-only --no-zip
 
