@@ -3,6 +3,7 @@
 Memoria del proyecto entre sesiones de agente. Máximo ~50 líneas.
 
 ## Estado actual
+
 - **Desplegada en Render (2026-11-26)**: https://chatly-3lh3.onrender.com (Docker, Free, auto-deploy desde `main`). `/api/health`, `/api/interests`, `/login`, `/register` verificados. `.css` de `assets/` NO admite encabezado `#` (lightningcss): usar `/* */`.
 - **Iteración 8 (2026-12-02, rama `feature/iteracion-8-descubrimiento` desde origin/develop)**: Descubrimiento social completo. Migración `0016_social_cron` aplicada (downgrade/upgrade probado): RLS de grupos descubribles e intereses de terceros, `solicitudes_update_resolucion` (con USING), funciones `discoverable_group_member_count`, `shared_interests_for_join_request`, `resolve_pending_request_after_joining_other_group`, `expire_pending_join_requests`, job pg_cron `expire_join_requests` cada 15 min y endurecimiento de triggers (`revoke` RPC + search_path). Backend: `core/signed_cursor.py` (HMAC), `core/rate_limit.py` (30/10/60/min), `repositories/{discovery,join_request}_repository.py` + `audit_log.py`, `routes/{discovery,join_requests}.py` montados, `GET /api/profiles/{id}` (perfil público) y `set_discoverability` en ConversationRepository. Frontend: `state/discover_state.py`, `/discover` (personas/grupos, búsqueda, `Ver más`, info de grupo, `Solicitar unirse`), panel admin de grupo (`group_admin_state` + `group_admin_panel`), perfil público desde encabezado del chat, Presence de terceros (`watchPresence` en bridge → `POST /api/realtime/presence` → `DiscoverState.apply_presence`). Pruebas: 246 unitarias + 11 integración (`test_descubrir_iteracion8.py`); ruff y `reflex compile --dry` en verde. E2E UI diferido (decisión de Johan).
 - **BUG RLS crítico corregido (0016)**: la política `solicitudes_union_update_backend` de 0013 se creó SOLO con `with check` (sin `using`) → cualquier `UPDATE ... WHERE` matcheaba 0 filas bajo RLS (silencioso). Lección: una política UPDATE sin USING usa la política SELECT para las filas existentes; si aún así matchea 0, revisar USING. El rechazo cruzado `joined_other_group` ahora va por `app.resolve_pending_request_after_joining_other_group()` SECURITY DEFINER (el actor no es admin del grupo solicitado).
@@ -13,7 +14,7 @@ Memoria del proyecto entre sesiones de agente. Máximo ~50 líneas.
 - **Iteración 7 (2026-12-01, fusionada en develop)**: Encuestas y votaciones (0009_encuestas, PollRepository, poll_card). E2E UI/multi-sesión diferido por Johan.
 - **Fix dev server `jsxDEV is not a function`**: `rxconfig.py` fuerza `NODE_ENV=development` en modo dev. `reflex export` en Windows exige `PYTHONIOENCODING=utf-8`.
 - Iteraciones 1–8 completadas (`alembic_version = 0016_social_cron`). Iteración 8 fusionada a `develop` y `main` y **desplegada en Render el 2026-12-02** (`/api/health` 200; `/api/discover/people` y `/api/profiles/{id}` existen y responden 401 sin sesión).
-- Pendientes globales: E2E multi-sesión/UI (Iteraciones 5–8), probar recuperación con correo real, datos demo (Iteración 9).
+- **Iteración 9 (2026-12-02, rama `feature/iteracion-9-storage-demo`)**: Storage/avatar, migración `0012_storage`, seed de 10 cuentas, UI y pruebas; 262 unit tests, Ruff y Reflex compile en verde. Migración aplicada y probada (upgrade→downgrade→upgrade) en Supabase: bucket privado 2 MB y 4 políticas `avatars_*_own`; head actual. Seed ejecutado dos veces sin duplicar (10 usuarios, 3 grupos demo, 4 solicitudes, 2 encuestas). Pendiente: SMTP, UI en vivo y verificación post-deploy.
 - **Hotfix crítico (2026-11-26, PRs #20/#21)**: aviso genérico de Reflex en inglés = excepción en un event handler; buscar `[Reflex Backend Exception]` en logs de Render.
 - **Iteración 4 (PRs #18, #35, #36)**: API de mensajes §7.2.1/§8, `POST /api/messages/direct` transaccional, buscador de personas.
 - **Fix RLS chat directo (PRs #24/#25, `0014_rls_chat_directo`)**: `RETURNING` exige pasar la política SELECT; diagnosticar RLS con psycopg + `set_config('app.current_user_id', uid, true)`.
@@ -22,6 +23,7 @@ Memoria del proyecto entre sesiones de agente. Máximo ~50 líneas.
 - Iteración 5 API/UI (PRs #30/#31, #39/#40): PATCH/DELETE mensajes, reacciones, píldora «N nuevos», `_SYSTEM_EVENT_TEXTS`.
 
 ## Decisiones (y por qué)
+
 - Tres conexiones: `DATABASE_URL` (DDL), `APP_DATABASE_URL` y `TEST_DATABASE_URL` (ambas `chatly_app` sin BYPASSRLS).
 - Nombres en español para tablas/columnas; inglés para clases/funciones/variables.
 - Límite de 4.000 lo aplica el repositorio → `message_too_long`; límites de página de Descubrir (20) en la ruta con `Query(le=20)`.
@@ -32,20 +34,24 @@ Memoria del proyecto entre sesiones de agente. Máximo ~50 líneas.
 - `solicitudes_union`/`intereses_conversacion` son «solo backend» (0013): el servicio filtra; no exponer a authenticated/anon.
 
 ## Aprendizajes y errores a evitar
+
 - **Política UPDATE sin USING matchea 0 filas** (silencioso): definir USING + WITH CHECK y probar el flujo completo bajo RLS.
 - **RLS + `SELECT ... FOR UPDATE`**: en PostgreSQL `FOR UPDATE` exige pasar tanto la política `SELECT` como la `UPDATE`.
+- **`INSERT ... RETURNING` en la primera membresía de un grupo falla bajo RLS**: `RETURNING` exige la política SELECT (`has_membership`) y el creador aún no es miembro. Insertar la membresía inicial sin `RETURNING`.
 - Violación de RLS → `ProgrammingError` 42501; con RLS y sin GRANT la app recibe 42501, con GRANT y sin políticas 0 filas.
 - Un trigger que actualiza una tabla con RLS debe ser `SECURITY DEFINER`.
 - I/O síncrono (JWKS, engine) bloquea granian: warm-up en lifespan + `asyncio.to_thread`.
 - Windows: `winloop` en grupo dev; granian muere al recargar → reiniciar `uv run reflex run`; `pytest tests/unit` (integración se cuelga sin red).
 - `reflex db migrate` exige `db_url` en rxconfig; la app usa Alembic (`alembic upgrade head` en el CMD de Docker).
-- Los tests con dobles no ejercitan RLS ni constraints: verificar en vivo contra Supabase como `chatly_app`.
+- Tests con dobles no ejercitan RLS/Storage: validar en vivo como `chatly_app`. `SUPABASE_SERVICE_ROLE_KEY` solo en backend/seed, nunca frontend.
+- **Storage en Supabase**: `storage.objects.owner_id` es `text` → comparar con `auth.uid()::text`; el trigger `protect_delete` exige `storage.allow_delete_query='true'` para borrar buckets. Las lecturas de avatares degradan a iniciales si Storage falla; la subida falla de forma dura.
 - **Fixtures de integración que reutilizan datos reales deben borrar SOLO lo que crearon** (la limpieza incondicional borró el chat directo demo una vez).
 - **Paginación en sondeo**: `handle_refresh_result` sigue el cursor de la página más reciente.
 - En Windows `alembic upgrade --sql` necesita `PYTHONIOENCODING=utf-8`; Ruff B008 → `Annotated[T, Depends…]`.
 - `rx.cond` no acepta `== False` (E712): usar `~var`. Plan Free de Render: cold start ~1 min tras 15 min sin tráfico.
 
 ## Próximos pasos
-- Commit/PR de `feature/iteracion-8-descubrimiento` a `develop` (solo con confirmación de Johan) y verificar deploy en Render tras merge.
-- E2E de Descubrir/solicitudes con dos navegadores cuando Johan autorice (diferido).
-- Iteración 9: Storage avatares, SMTP, datos demo con intereses distribuidos.
+
+- Configurar `SUPABASE_SERVICE_ROLE_KEY` real en `.env` local y en Render (campo obligatorio: sin él la app no arranca); ya documentado en `.env.example`.
+- Ejecutar seed dos veces contra Supabase, probar SMTP con cuentas externas y validar avatares/RLS en vivo desde `/profile`. Después, desplegar en Render.
+- E2E multi-sesión/UI con dos navegadores sigue diferido hasta que Johan autorice.

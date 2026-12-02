@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from Chatly.backend.core.errors import DomainError, ErrorCode, NotFoundError
 from Chatly.backend.core.signed_cursor import CursorPayload, decode_cursor, encode_cursor
 from Chatly.backend.database.session import actor_transaction
+from Chatly.backend.integrations.supabase.storage import get_storage_client
 from Chatly.backend.schemas.discovery import (
     DiscoverableGroupList,
     DiscoverableGroupSummary,
@@ -365,6 +366,13 @@ class DiscoveryRepository:
             )
             for row in page
         ]
+        avatar_urls = await get_storage_client().resolve_avatar_urls(
+            [item.avatar_url for item in items]
+        )
+        items = [
+            item.model_copy(update={"avatar_url": avatar_urls.get(item.avatar_url or "")})
+            for item in items
+        ]
         next_cursor = None
         if has_more and page:
             last = page[-1]
@@ -578,7 +586,7 @@ class DiscoveryRepository:
                         await session.execute(_PUBLIC_PROFILE_INTERESTS_SQL, {"user_id": target})
                     ).all()
                 ]
-        return PublicProfile(
+        profile = PublicProfile(
             id=row.id,
             alias=row.alias,
             display_name=row.nombre_visible,
@@ -588,6 +596,8 @@ class DiscoveryRepository:
             is_public=bool(row.visibilidad_publica),
             interests=interests,
         )
+        avatar_urls = await get_storage_client().resolve_avatar_urls([profile.avatar_url])
+        return profile.model_copy(update={"avatar_url": avatar_urls.get(profile.avatar_url or "")})
 
 
 @lru_cache

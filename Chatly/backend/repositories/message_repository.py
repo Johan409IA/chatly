@@ -34,6 +34,7 @@ from Chatly.backend.core.errors import (
     ValidationError,
 )
 from Chatly.backend.database.session import actor_transaction
+from Chatly.backend.integrations.supabase.storage import get_storage_client
 from Chatly.backend.repositories.poll_repository import load_polls_for_messages
 from Chatly.backend.schemas.chat import (
     Message,
@@ -326,6 +327,23 @@ def _reply_preview(row) -> ReplyPreview | None:
     return ReplyPreview(id=row.respuesta_id, author_alias=row.respuesta_alias, preview=preview)
 
 
+async def _resolve_message_avatars(messages: list[Message]) -> list[Message]:
+    paths = [message.author.avatar_url for message in messages if message.author is not None]
+    urls = await get_storage_client().resolve_avatar_urls(paths)
+    return [
+        message.model_copy(
+            update={
+                "author": message.author.model_copy(
+                    update={"avatar_url": urls.get(message.author.avatar_url or "")}
+                )
+                if message.author is not None
+                else None
+            }
+        )
+        for message in messages
+    ]
+
+
 def _build_message(
     row,
     reactions: list[ReactionSummary] | None = None,
@@ -426,10 +444,12 @@ class MessageRepository:
             reactions = await self._reactions_by_message(session, [row.id for row in rows], actor)
             poll_message_ids = [row.id for row in rows if row.tipo == "poll" and not row.eliminado]
             polls = await load_polls_for_messages(session, actor, poll_message_ids)
-        items = [
-            _build_message(row, reactions.get(row.id, []), polls.get(row.id))
-            for row in reversed(rows)
-        ]
+        items = await _resolve_message_avatars(
+            [
+                _build_message(row, reactions.get(row.id, []), polls.get(row.id))
+                for row in reversed(rows)
+            ]
+        )
         next_cursor = None
         if len(rows) == page_size and rows:
             oldest = rows[-1]
@@ -528,6 +548,7 @@ class MessageRepository:
                     )
                 raise self._translate_integrity(exc) from None
             message = await self._load_message(session, inserted.id, actor)
+        message = (await _resolve_message_avatars([message]))[0]
         return SendResult(
             message=message,
             idempotent_replay=False,
@@ -636,6 +657,7 @@ class MessageRepository:
                     )
                 raise self._translate_integrity(exc) from None
             message = await self._load_message(session, inserted.id, actor)
+        message = (await _resolve_message_avatars([message]))[0]
         return SendResult(
             message=message,
             idempotent_replay=False,
@@ -747,7 +769,8 @@ class MessageRepository:
                 _UPDATE_MESSAGE_SQL,
                 {"message_id": message, "content": cleaned},
             )
-            return await self._load_message(session, message, actor)
+            updated_message = await self._load_message(session, message, actor)
+        return (await _resolve_message_avatars([updated_message]))[0]
 
     async def delete_message(self, actor_id: str, message_id: str) -> None:
         """Eliminación lógica de un mensaje propio (§8.4, Q11/Q85).
@@ -883,7 +906,8 @@ class MessageRepository:
         if row.tipo == "poll" and not row.eliminado:
             polls = await load_polls_for_messages(session, actor, [row.id])
             poll = polls.get(row.id)
-        return _build_message(row, reactions.get(row.id, []), poll)
+        message = _build_message(row, reactions.get(row.id, []), poll)
+        return (await _resolve_message_avatars([message]))[0]
 
     # ------------------------------------------------------------------
     # Realtime ingest (§9.2 de realtime-events.md)

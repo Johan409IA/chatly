@@ -7,6 +7,7 @@ ajustes. El correo se muestra solo lectura (nunca se edita desde aquí).
 
 import reflex as rx
 
+from Chatly.components.realtime_bridge import realtime_bridge
 from Chatly.state.auth_state import InterestCategory, InterestItem
 from Chatly.state.profile_state import ProfileState
 
@@ -50,6 +51,77 @@ def _identity_row() -> rx.Component:
         align="center",
         spacing="2",
         width="100%",
+    )
+
+
+def _avatar_section() -> rx.Component:
+    """Fotografía propia con preview, selección directa y eliminación lógica."""
+    return rx.box(
+        rx.heading("Fotografía de perfil", size="4", class_name="chatly-profile__section-title"),
+        rx.hstack(
+            rx.cond(
+                ProfileState.avatar_url != "",
+                rx.image(
+                    src=ProfileState.avatar_url,
+                    alt=ProfileState.edit_display_name,
+                    class_name="chatly-profile__avatar-preview",
+                ),
+                rx.box(
+                    rx.text(ProfileState.avatar_initials),
+                    class_name="chatly-profile__avatar-fallback",
+                    aria_hidden="true",
+                ),
+            ),
+            rx.vstack(
+                rx.text("Usa una foto clara para que te reconozcan en tus chats."),
+                rx.text("JPEG, PNG o WebP · máximo 2 MB", class_name="chatly-profile__hint"),
+                rx.hstack(
+                    rx.button(
+                        "Cambiar foto",
+                        type="button",
+                        size="2",
+                        loading=ProfileState.is_uploading_avatar,
+                        disabled=ProfileState.is_uploading_avatar,
+                        on_click=ProfileState.select_avatar,
+                    ),
+                    rx.button(
+                        "Quitar foto",
+                        type="button",
+                        size="2",
+                        variant="soft",
+                        disabled=(ProfileState.avatar_url == "") | ProfileState.is_uploading_avatar,
+                        on_click=ProfileState.remove_avatar,
+                    ),
+                    spacing="2",
+                    wrap="wrap",
+                ),
+                align="start",
+                spacing="2",
+                flex="1",
+            ),
+            align="center",
+            spacing="4",
+            width="100%",
+            class_name="chatly-profile__avatar-row",
+        ),
+        rx.el.input(
+            id="profile-avatar-file",
+            type="file",
+            accept="image/jpeg,image/png,image/webp",
+            style={"display": "none"},
+            aria_label="Seleccionar fotografía de perfil",
+        ),
+        rx.cond(
+            ProfileState.avatar_error != "",
+            rx.text(ProfileState.avatar_error, class_name="chatly-profile__error"),
+            rx.fragment(),
+        ),
+        rx.cond(
+            ProfileState.avatar_message != "",
+            rx.text(ProfileState.avatar_message, class_name="chatly-profile__message"),
+            rx.fragment(),
+        ),
+        class_name="chatly-profile__card",
     )
 
 
@@ -236,6 +308,7 @@ def _visibility_section() -> rx.Component:
 def profile_page() -> rx.Component:
     """Perfil propio: datos, intereses y visibilidad."""
     return rx.box(
+        realtime_bridge(),
         rx.box(
             rx.box(
                 rx.link(
@@ -279,6 +352,7 @@ def profile_page() -> rx.Component:
                         ),
                         rx.fragment(),
                     ),
+                    _avatar_section(),
                     _data_section(),
                     _interests_section(),
                     _visibility_section(),

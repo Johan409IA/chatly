@@ -18,6 +18,7 @@ from fastapi import Depends, Request
 
 from Chatly.backend.core.errors import DomainError, ErrorCode, UnauthorizedError
 from Chatly.backend.core.jwt import Actor, get_jwt_verifier
+from Chatly.backend.integrations.supabase.storage import SupabaseStorageClient, get_storage_client
 from Chatly.backend.repositories.conversation_repository import (
     ConversationRepository,
     get_conversation_repository,
@@ -79,6 +80,14 @@ def get_profile_repository_dep() -> ProfileRepository:
 
 
 ProfileRepositoryDep = Annotated[ProfileRepository, Depends(get_profile_repository_dep)]
+
+
+def get_storage_client_dep() -> SupabaseStorageClient:
+    """Dependencia FastAPI: cliente de Storage (sustituible en pruebas)."""
+    return get_storage_client()
+
+
+StorageClientDep = Annotated[SupabaseStorageClient, Depends(get_storage_client_dep)]
 
 
 async def require_verified_actor(

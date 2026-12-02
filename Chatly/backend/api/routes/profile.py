@@ -10,12 +10,20 @@ sale del JWT; el correo de `ProfileMe` viaja en el token, porque
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 
-from Chatly.backend.api.deps import ProfileRepositoryDep, VerifiedActor, require_actor
+from Chatly.backend.api.deps import (
+    ProfileRepositoryDep,
+    StorageClientDep,
+    VerifiedActor,
+    require_actor,
+)
+from Chatly.backend.api.rate_limits import avatar_upload_rate_limit
 from Chatly.backend.core.errors import DomainError, ErrorCode, NotFoundError
 from Chatly.backend.core.jwt import Actor
 from Chatly.backend.schemas.profile import (
+    AvatarUploadRequest,
+    AvatarUrlResponse,
     InterestsUpdateRequest,
     ProfileMeDTO,
     ProfileUpdateRequest,
@@ -27,6 +35,13 @@ router = APIRouter(tags=["profile"])
 ActorDep = Annotated[Actor, Depends(require_actor)]
 
 _MIN_QUERY_LENGTH = 2
+_MAX_AVATAR_SIZE_BYTES = 2 * 1024 * 1024
+_AVATAR_CONTENT_TYPES = {
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "png": "image/png",
+    "webp": "image/webp",
+}
 
 
 async def _require_profile(repository: ProfileRepositoryDep, actor: Actor) -> ProfileMeDTO:
@@ -59,6 +74,52 @@ async def replace_interests(
     """Reemplaza la selección completa de intereses (§16.2)."""
     await repository.replace_interests(str(actor.id), body.interest_ids)
     return await _require_profile(repository, actor)
+
+
+@router.post(
+    "/api/me/avatar",
+    response_model=AvatarUrlResponse,
+    dependencies=[Depends(avatar_upload_rate_limit)],
+)
+async def upload_avatar(
+    actor: ActorDep,
+    body: AvatarUploadRequest,
+    repository: ProfileRepositoryDep,
+    storage: StorageClientDep,
+) -> AvatarUrlResponse:
+    """Valida el objeto subido directamente a Storage y lo asigna al actor."""
+    object_path = body.object_path
+    if not object_path.startswith(f"{actor.id}/"):
+        raise DomainError(
+            ErrorCode.INVALID_AVATAR,
+            "La fotografía debe estar dentro de tu propia carpeta.",
+            status_code=422,
+        )
+
+    content_type, size = await storage.head_object(object_path)
+    extension = object_path.rsplit(".", maxsplit=1)[-1].lower()
+    if (
+        _AVATAR_CONTENT_TYPES.get(extension) != content_type
+        or not 0 < size <= _MAX_AVATAR_SIZE_BYTES
+    ):
+        raise DomainError(
+            ErrorCode.INVALID_AVATAR,
+            "La fotografía debe ser JPEG, PNG o WebP y pesar como máximo 2 MB.",
+            status_code=422,
+        )
+
+    await repository.update_avatar(str(actor.id), object_path)
+    # La subida es una operación de escritura: si Storage no puede firmar, debe
+    # fallar de forma visible en vez de degradar silenciosamente a iniciales.
+    avatar_url = await storage.create_signed_url(object_path)
+    return AvatarUrlResponse(avatar_url=avatar_url)
+
+
+@router.delete("/api/me/avatar", status_code=204)
+async def delete_avatar(actor: ActorDep, repository: ProfileRepositoryDep) -> Response:
+    """Quita la referencia al avatar y muestra las iniciales predeterminadas."""
+    await repository.clear_avatar(str(actor.id))
+    return Response(status_code=204)
 
 
 @router.get("/api/users/search", response_model=UserSearchResponse)

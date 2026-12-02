@@ -49,6 +49,37 @@ _SESSION_EXPIRED = "Tu sesión ha caducado. Inicia sesión de nuevo."
 _NETWORK_ERROR = "No se pudo conectar con el servidor. Comprueba tu conexión e inténtalo otra vez."
 
 
+def _avatar_upload_script() -> str:
+    """Abre el selector y devuelve el resultado del upload al callback Reflex."""
+    return (
+        "(async () => {"
+        "const input = document.getElementById('profile-avatar-file');"
+        "if (!input || !window.ChatlyRealtime) {"
+        "return JSON.stringify({status: 0, body: {client_error: 'bridge_unavailable'}});"
+        "}"
+        "input.value = '';"
+        "const file = await new Promise((resolve) => {"
+        "const finish = (value) => {"
+        "input.removeEventListener('change', onChange);"
+        "input.removeEventListener('cancel', onCancel);"
+        "resolve(value);"
+        "};"
+        "const onChange = () => finish(input.files && input.files[0] ? input.files[0] : null);"
+        "const onCancel = () => finish(null);"
+        "input.addEventListener('change', onChange, {once: true});"
+        "input.addEventListener('cancel', onCancel, {once: true});"
+        "input.click();"
+        "});"
+        "if (!file) { return JSON.stringify({status: 0, body: {cancelled: true}}); }"
+        "try {"
+        "return JSON.stringify(await window.ChatlyRealtime.uploadAvatar(file));"
+        "} catch (error) {"
+        "return JSON.stringify({status: 0, body: {client_error: error.code || 'upload_failed'}});"
+        "}"
+        "})()"
+    )
+
+
 class ProfileState(rx.State):
     """Datos y eventos de la pantalla de perfil."""
 
@@ -58,6 +89,7 @@ class ProfileState(rx.State):
     age: int = 0
     can_change_alias: bool = True
     is_public: bool = True
+    avatar_url: str = ""
 
     # Campos editables del formulario.
     edit_display_name: str = ""
@@ -74,12 +106,24 @@ class ProfileState(rx.State):
     is_saving_profile: bool = False
     is_saving_interests: bool = False
     is_saving_visibility: bool = False
+    is_uploading_avatar: bool = False
+    avatar_error: str = ""
+    avatar_message: str = ""
     profile_error: str = ""
     profile_message: str = ""
     interest_message: str = ""
     error_display_name: str = ""
     error_alias: str = ""
     error_birth_date: str = ""
+
+    @rx.var
+    def avatar_initials(self) -> str:
+        words = self.edit_display_name.split()
+        if not words:
+            return "?"
+        if len(words) == 1:
+            return words[0][:2].upper()
+        return (words[0][0] + words[1][0]).upper()
 
     @rx.var
     def interests_count_text(self) -> str:
@@ -175,6 +219,8 @@ class ProfileState(rx.State):
         """Vuelca `ProfileMeDTO` en las vars de la pantalla."""
         self.email = str(body.get("email") or "")
         self.email_verified = bool(body.get("email_verified"))
+        avatar_url = body.get("avatar_url")
+        self.avatar_url = avatar_url if isinstance(avatar_url, str) else ""
         self.edit_display_name = str(body.get("display_name") or "")
         self.edit_alias = str(body.get("alias") or "")
         self.edit_birth_date = str(body.get("birth_date") or "")[:10]
@@ -190,6 +236,65 @@ class ProfileState(rx.State):
         )
         self.interest_message = ""
         self.is_loading = False
+
+    # ------------------------------------------------------------------
+    # Fotografía de perfil.
+    # ------------------------------------------------------------------
+
+    @rx.event
+    def select_avatar(self) -> rx.event.EventSpec:
+        """Selecciona una imagen y la sube directamente al bucket privado."""
+        self.is_uploading_avatar = True
+        self.avatar_error = ""
+        self.avatar_message = ""
+        return rx.call_script(
+            _avatar_upload_script(),
+            callback=ProfileState.handle_avatar_result,
+        )
+
+    @rx.event
+    def handle_avatar_result(self, result: Any) -> rx.event.EventSpec | list:
+        status, body, _ = parse_response(result)
+        self.is_uploading_avatar = False
+        if not isinstance(body, dict):
+            self.avatar_error = "El servidor devolvió una respuesta no válida."
+            return []
+        if body.get("cancelled"):
+            return []
+        if status == 401:
+            return rx.redirect("/login")
+        if status != 200:
+            self.avatar_error = _avatar_error(body, status)
+            return []
+        avatar_url = body.get("avatar_url")
+        if not isinstance(avatar_url, str) or not avatar_url:
+            self.avatar_error = "El servidor no devolvió el enlace de la fotografía."
+            return []
+        self.avatar_url = avatar_url
+        self.avatar_message = "Fotografía actualizada."
+        return []
+
+    @rx.event
+    def remove_avatar(self) -> rx.event.EventSpec:
+        """Quita la referencia propia sin borrar la imagen del bucket."""
+        self.avatar_error = ""
+        self.avatar_message = ""
+        return rx.call_script(
+            fetch_script("/api/me/avatar", method="DELETE"),
+            callback=ProfileState.handle_remove_avatar_result,
+        )
+
+    @rx.event
+    def handle_remove_avatar_result(self, result: Any) -> rx.event.EventSpec | list:
+        status, body, _ = parse_response(result)
+        if status == 401:
+            return rx.redirect("/login")
+        if status != 204:
+            self.avatar_error = _profile_error(body if isinstance(body, dict) else {}, status)
+            return []
+        self.avatar_url = ""
+        self.avatar_message = "Fotografía quitada. Se muestran tus iniciales."
+        return []
 
     # ------------------------------------------------------------------
     # Edición de intereses.
@@ -258,7 +363,7 @@ class ProfileState(rx.State):
             self.error_alias = errors.get("alias", "")
             self.error_birth_date = errors.get("birth_date", "")
             return []
-        payload = {
+        payload: dict[str, object] = {
             "display_name": self.edit_display_name.strip(),
             "alias": normalized_alias(self.edit_alias),
             "birth_date": self.edit_birth_date.strip(),
@@ -330,6 +435,20 @@ class ProfileState(rx.State):
             return self.load_profile()
         self.is_public = bool(body.get("is_public"))
         return []
+
+
+def _avatar_error(body: dict[str, Any], status: int) -> str:
+    """Mensaje localizado para fallos del selector, Storage o confirmación API."""
+    client_code = str(body.get("client_error") or "")
+    if client_code == "invalid_avatar":
+        return "Elige una imagen JPEG, PNG o WebP de hasta 2 MB."
+    if client_code == "session":
+        return _SESSION_EXPIRED
+    if client_code == "bridge_unavailable":
+        return "No se pudo iniciar la carga. Recarga la página e inténtalo otra vez."
+    if client_code:
+        return "No se pudo subir la fotografía. Comprueba tu conexión e inténtalo de nuevo."
+    return _profile_error(body, status)
 
 
 def _error_code(body: dict[str, Any], status: int) -> str:

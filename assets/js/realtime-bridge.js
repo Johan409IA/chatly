@@ -161,6 +161,78 @@
       });
   }
 
+  function tokenIsFresh(token) {
+    try {
+      var payload = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+      while (payload.length % 4 !== 0) {
+        payload += "=";
+      }
+      var expiresAt = Number(JSON.parse(atob(payload)).exp || 0) * 1000;
+      return expiresAt > Date.now() + 30000;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function getAccessToken() {
+    return new Promise(function (resolve, reject) {
+      if (accessToken && tokenIsFresh(accessToken)) {
+        resolve(accessToken);
+        return;
+      }
+      refreshAuth(function (ok) {
+        if (ok && accessToken) {
+          resolve(accessToken);
+        } else {
+          reject(new Error("session"));
+        }
+      });
+    });
+  }
+
+  function uploadAvatar(file) {
+    var extensions = {
+      "image/jpeg": "jpg",
+      "image/png": "png",
+      "image/webp": "webp",
+    };
+    if (!file || !extensions[file.type] || file.size <= 0 || file.size > 2 * 1024 * 1024) {
+      var invalid = new Error("invalid_avatar");
+      invalid.code = "invalid_avatar";
+      return Promise.reject(invalid);
+    }
+
+    return getAccessToken().then(function (token) {
+      if (!client || !client.storage) {
+        throw new Error("storage_unavailable");
+      }
+      var userId = actorId || decodeJwtSub(token);
+      var objectId = window.crypto && window.crypto.randomUUID
+        ? window.crypto.randomUUID()
+        : "";
+      if (!userId || !objectId) {
+        throw new Error("session");
+      }
+      var objectPath = userId + "/" + objectId + "." + extensions[file.type];
+      return client.storage
+        .from("avatars")
+        .upload(objectPath, file, {
+          cacheControl: "600",
+          contentType: file.type,
+          upsert: false,
+        })
+        .then(function (result) {
+          if (result.error) {
+            throw new Error("storage_upload_failed");
+          }
+          return api("/api/me/avatar", {
+            method: "POST",
+            body: { object_path: objectPath },
+          });
+        });
+    });
+  }
+
   function scheduleRefresh() {
     if (refreshTimer) {
       window.clearTimeout(refreshTimer);
@@ -683,6 +755,8 @@
     },
     typing: typing,
     watchPresence: watchPresence,
+    getAccessToken: getAccessToken,
+    uploadAvatar: uploadAvatar,
     shutdown: function () {
       if (refreshTimer) {
         window.clearTimeout(refreshTimer);

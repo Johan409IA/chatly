@@ -15,6 +15,7 @@ def _settings(**overrides: str) -> Settings:
         "database_url": URL_OK,
         "supabase_url": "https://proyecto.supabase.co",
         "supabase_publishable_key": "sb_publishable_prueba",
+        "supabase_service_role_key": "sb_secret_prueba",
         "supabase_jwks_url": "https://proyecto.supabase.co/auth/v1/.well-known/jwks.json",
     }
     kwargs.update(overrides)
@@ -32,6 +33,7 @@ def test_valores_por_defecto() -> None:
     assert settings.db_pool_recycle == 1800
     assert settings.log_level == "INFO"
     assert settings.supabase_avatars_bucket == "avatars"
+    assert settings.supabase_service_role_key.get_secret_value() == "sb_secret_prueba"
 
 
 def test_lee_variables_de_entorno(monkeypatch: pytest.MonkeyPatch) -> None:

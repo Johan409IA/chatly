@@ -9,7 +9,7 @@ import os
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import field_validator, model_validator
+from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     test_database_url: str | None = None
     supabase_url: str
     supabase_publishable_key: str
+    supabase_service_role_key: SecretStr
     supabase_jwks_url: str
     supabase_avatars_bucket: str = "avatars"
     jwt_leeway_seconds: int = 30
@@ -36,6 +37,7 @@ class Settings(BaseSettings):
     rate_limit_discover_per_minute: int = 30
     rate_limit_join_request_create_per_minute: int = 10
     rate_limit_join_request_query_per_minute: int = 60
+    rate_limit_avatar_upload_per_minute: int = 10
 
     # Frontend y API viven en puertos distintos en desarrollo. El navegador
     # necesita la URL absoluta del API y CORS con credenciales.

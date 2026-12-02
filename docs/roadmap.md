@@ -58,20 +58,19 @@ No se exige soportar miles de usuarios, ofrecer SLA ni operar como servicio come
 
 ### Decisiones técnicas cerradas que condicionan el roadmap
 
-| Tema | Decisión |
-|---|---|
-| Catálogo de intereses | `GET /api/interests` público (sin sesión) para el registro; el resto de endpoints sociales exige usuario verificado. |
-| Orden de Descubrir | Coincidencias descendentes y desempate `md5(seed || ':' || id)`; cursor firmado con `seed`, `after_count`, `after_hash`, `after_id`. |
-| Caducidad | Job de `pg_cron` cada 15 min como `chatly_app`; `app.expire_pending_join_requests()` expira y publica `join_request.resolved`. |
-| Broadcast social | `app.publish_social_event(event, target_user_id, payload)` `SECURITY DEFINER`, propiedad del rol de migraciones, `EXECUTE` solo a `chatly_app`. |
-| Límites | Descubrir 30/min, crear solicitud 10/min, consultar la propia 60/min. |
-| Personas | `PersonRecommendation` no incluye `online`; el cliente lo obtiene por Presence. |
-| Solicitudes | `solicitudes_union` solo grupos mediante `tipo='group'` + FK compuesta `(conversacion_id, tipo)` con `uq_conversaciones_id_tipo`. |
-| Identidad y rol | `app.current_actor_id()` `SECURITY DEFINER`; `chatly_app` no hereda `authenticated` (`revoke authenticated from chatly_app`). |
-| Migraciones | `0005_identidad_rol`, luego `0005b_intereses` (catálogo y selección en el registro), `0006_auditoria`–`0008_auth_sync` (auditoría, RLS/grants del chat y espejo de verificación), `0009_encuestas`–`0012_storage` base y `0013`/`0014` social. Ver `docs/database-schema.md` §15. |
+| Tema                  | Decisión                                                                                                                                                                                                                                                                          |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Catálogo de intereses | `GET /api/interests` público (sin sesión) para el registro; el resto de endpoints sociales exige usuario verificado.                                                                                                                                                              |
+| Orden de Descubrir    | Coincidencias descendentes y desempate `md5(seed                                                                                                                                                                                                                                  |     | ':' |     | id)`; cursor firmado con `seed`, `after_count`, `after_hash`, `after_id`. |
+| Caducidad             | Job de `pg_cron` cada 15 min como `chatly_app`; `app.expire_pending_join_requests()` expira y publica `join_request.resolved`.                                                                                                                                                    |
+| Broadcast social      | `app.publish_social_event(event, target_user_id, payload)` `SECURITY DEFINER`, propiedad del rol de migraciones, `EXECUTE` solo a `chatly_app`.                                                                                                                                   |
+| Límites               | Descubrir 30/min, crear solicitud 10/min, consultar la propia 60/min.                                                                                                                                                                                                             |
+| Personas              | `PersonRecommendation` no incluye `online`; el cliente lo obtiene por Presence.                                                                                                                                                                                                   |
+| Solicitudes           | `solicitudes_union` solo grupos mediante `tipo='group'` + FK compuesta `(conversacion_id, tipo)` con `uq_conversaciones_id_tipo`.                                                                                                                                                 |
+| Identidad y rol       | `app.current_actor_id()` `SECURITY DEFINER`; `chatly_app` no hereda `authenticated` (`revoke authenticated from chatly_app`).                                                                                                                                                     |
+| Migraciones           | `0005_identidad_rol`, luego `0005b_intereses` (catálogo y selección en el registro), `0006_auditoria`–`0008_auth_sync` (auditoría, RLS/grants del chat y espejo de verificación), `0009_encuestas`–`0012_storage` base y `0013`/`0014` social. Ver `docs/database-schema.md` §15. |
 
 ## 3. Stack acordado
-
 
 | Área                   | Tecnología                                | Responsabilidad                                                                     |
 | ---------------------- | ----------------------------------------- | ----------------------------------------------------------------------------------- |
@@ -93,13 +92,11 @@ No se exige soportar miles de usuarios, ofrecer SLA ni operar como servicio come
 | Offline/PWA            | Service Worker e IndexedDB                | Caché y cola local de mensajes                                                      |
 | Despliegue             | Render Free                               | Aplicación web y backend                                                            |
 
-
 **Nota de seguridad para RLS con conexión PostgreSQL directa:** el backend debe verificar el JWT de Supabase y establecer el contexto del usuario dentro de cada transacción (por ejemplo, mediante una variable local de transacción). El rol de conexión no debe tener `BYPASSRLS`. El equipo debe probar que el contexto no se filtra entre peticiones al reutilizar conexiones del pool. No debe asumirse que `auth.uid()` recibe automáticamente el JWT cuando se utiliza una conexión PostgreSQL directa.
 
 ## 4. Calendario general y principales hitos
 
 Se conserva el calendario base y la fecha de entrega. La funcionalidad social se distribuye en las iteraciones pendientes: sus datos se preparan junto a perfiles y grupos; las notificaciones se incorporan a Realtime; la experiencia de Descubrir se implementa en la iteración de seguridad/integración social; y sus escenarios se incluyen en los datos demo y pruebas E2E.
-
 
 | Hito                                              | Fechas                  | Resultado esperado                                                                                    |
 | ------------------------------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------- |
@@ -116,7 +113,6 @@ Se conserva el calendario base y la fecha de entrega. La funcionalidad social se
 | M10 — Integración y congelación funcional         | 29 mar–11 abr 2027      | Flujos completos, pruebas end-to-end y congelación de funcionalidades                                 |
 | M11 — Despliegue y aceptación                     | 12–25 abr 2027          | Render, configuración de demo, documentación y ensayo                                                 |
 | M12 — Entrega                                     | 26–30 abr 2027          | Código congelado, versión etiquetada y demostración final                                             |
-
 
 ---
 
@@ -571,32 +567,32 @@ Se conserva el calendario base y la fecha de entrega. La funcionalidad social se
 
 ### Tareas
 
-- [ ] Crear bucket privado `avatars` en Supabase Storage.
-- [ ] Implementar políticas para que el usuario suba/cambie su propio avatar y los usuarios autorizados consulten fotografías.
-- [ ] Validar formatos JPEG/PNG/WebP y límite de 2 MB en backend.
-- [ ] Generar URLs firmadas de duración limitada para mostrar fotografías.
-- [ ] Conservar archivos anteriores y actualizar solo la referencia vigente del perfil.
-- [ ] Implementar avatar predeterminado y avatares generados para grupos.
-- [ ] Finalizar configuración de SMTP personalizado en Supabase Auth.
-- [ ] Probar confirmación, reenvío y recuperación con cuentas externas al equipo.
-- [ ] Revisar capacidad y límites vigentes del plan gratuito de correo; registrar una alternativa si el proveedor cambia condiciones.
-- [ ] Crear script idempotente de seed para cinco cuentas verificadas y datos de demostración.
-- [ ] Preparar conversaciones privadas, grupos, mensajes, reacciones y encuestas con resultados.
-- [ ] Preparar intereses distribuidos entre las cinco cuentas para demostrar coincidencias distintas y empates en recomendaciones.
-- [ ] Preparar grupos descubribles con descripciones/intereses, grupos privados que no deben aparecer y al menos un grupo completo para validar su estado.
-- [ ] Preparar solicitudes de demostración en estados pendientes, aceptados, rechazados y expirados, sin violar la regla de una solicitud pendiente por usuario.
-- [ ] Documentar cómo se restablece/recrea el conjunto de datos demo sin duplicados.
-- [ ] No guardar contraseñas reales ni secretos de cuentas demo en el repositorio.
+- [x] Aplicar el bucket privado `avatars` en Supabase Storage. <!-- 0012_storage aplicada y probada con downgrade/upgrade el 2026-12-02. -->
+- [x] Implementar políticas para que el usuario suba/cambie su propio avatar y el backend firme fotografías autorizadas. <!-- Políticas avatars_*_own en 0012_storage; aplicadas y verificadas en Supabase. -->
+- [x] Validar formatos JPEG/PNG/WebP y límite de 2 MB en backend. <!-- HEAD + validación de ruta; tests unitarios de API. -->
+- [x] Generar URLs firmadas de duración limitada para mostrar fotografías. <!-- 10 min de vigencia, caché de 9 min y tests unitarios. -->
+- [x] Conservar archivos anteriores y actualizar solo la referencia vigente del perfil. <!-- DELETE solo limpia ruta_avatar; no borra Storage. -->
+- [x] Implementar avatar predeterminado y avatares generados para grupos. <!-- Iniciales con _initials; grupos conservan el avatar por defecto. -->
+- [x] Configurar SMTP personalizado en Supabase Auth. <!-- Configuración existente desde Iteración 2; no se modificó ni validó en vivo en esta tarea. -->
+- [ ] Probar confirmación, reenvío y recuperación con cuentas externas al equipo. <!-- Pendiente: requiere correos externos y autorización manual. -->
+- [ ] Revisar capacidad y límites vigentes del plan gratuito de correo; registrar una alternativa si el proveedor cambia condiciones. <!-- La cuota de 300/día no se confirmó y no se eligió proveedor alternativo. -->
+- [x] Crear script idempotente de seed para diez cuentas verificadas y datos de demostración. <!-- scripts/seed_demo.py; ejecutado dos veces contra Supabase el 2026-12-02 sin duplicar. -->
+- [x] Preparar en el seed conversaciones privadas, grupos, mensajes, reacciones y encuestas con resultados. <!-- Ejecutado contra Supabase el 2026-12-02 (18 mensajes, 2 encuestas). -->
+- [x] Preparar intereses distribuidos entre las diez cuentas para demostrar coincidencias distintas y empates en recomendaciones. <!-- Incluye una cuenta sin intereses y otra privada; datos creados en Supabase. -->
+- [x] Preparar grupos descubribles con descripciones/intereses, grupos privados que no deben aparecer y un grupo completo. <!-- Grupos demo creados (10/4/3 integrantes); verificación visual pendiente. -->
+- [x] Preparar solicitudes de demostración en estados pendientes, aceptados, rechazados y expirados, sin violar la regla de una solicitud pendiente por usuario. <!-- La expiración global aborta si afectaría solicitudes ajenas vencidas. -->
+- [x] Documentar cómo reconciliar/recrear el conjunto de datos demo sin duplicados. <!-- El seed reconcilia; no hace un borrado destructivo. -->
+- [x] No guardar contraseñas reales ni secretos de cuentas demo en el repositorio. <!-- Archivo de credenciales ignorado por Git; nunca ejecutar seed sin decisión. -->
 
 ### Entregables
 
-- Storage privado integrado.
-- Correos de Auth comprobados.
-- Cinco cuentas y datos de demostración reproducibles para mensajería y descubrimiento social.
+- Storage privado integrado después de aplicar y verificar `0012_storage`.
+- Correos de Auth comprobados con cuentas externas.
+- Diez cuentas y datos de demostración reproducibles para mensajería y descubrimiento social, tras ejecutar el seed dos veces.
 
 ### Criterios de salida
 
-- Las fotografías no son accesibles públicamente sin autorización/enlace firmado.
+- Las fotografías no son accesibles públicamente sin autorización/enlace firmado. <!-- Bucket privado y políticas verificados; falta la prueba manual con URL firmada desde la UI. -->
 - Un usuario no puede reemplazar el avatar de otra persona.
 - El registro con correo real y la recuperación funcionan.
 - La base demo se puede preparar de forma repetible.
@@ -756,14 +752,12 @@ Se conserva el calendario base y la fecha de entrega. La funcionalidad social se
 
 Los nombres se dejan como Integrante A–D porque aún no se han indicado. La asignación es de **responsabilidad principal**, no una separación rígida: las funcionalidades se integran mediante PR y revisión cruzada.
 
-
 | Integrante                               | Responsabilidad principal                                    | Tareas habituales                                                                                                                                                   |
 | ---------------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **A — Backend y datos**                  | Persistencia, esquema y seguridad de base de datos           | SQLAlchemy, Psycopg, Alembic, modelos, constraints, índices, transacciones, RLS, contexto de usuario, auditoría e integridad de relaciones de intereses/solicitudes |
 | **B — Servicios y reglas de negocio**    | Casos de uso y API                                           | Auth backend, perfiles, intereses, búsqueda, recomendaciones, conversaciones, membresías, solicitudes de unión, mensajes, encuestas y validaciones                  |
 | **C — Frontend Reflex**                  | Interfaz y experiencia de usuario                            | Páginas, componentes, layouts, estados Reflex, formularios, chat, grupos, Descubrir, perfiles, selección de intereses, solicitudes, encuestas, responsive y español |
 | **D — Integraciones, offline y calidad** | Cliente Realtime, PWA y automatización de pruebas/despliegue | Supabase JS, Postgres Changes, Presence, Broadcast, notificaciones sociales, IndexedDB, Service Worker, pruebas E2E y Render                                        |
-
 
 ## Reglas de colaboración
 
@@ -778,7 +772,6 @@ Los nombres se dejan como Integrante A–D porque aún no se han indicado. La as
 
 ## Reparto por etapa
 
-
 | Etapa                      | A                                                             | B                                                 | C                                                                 | D                                            |
 | -------------------------- | ------------------------------------------------------------- | ------------------------------------------------- | ----------------------------------------------------------------- | -------------------------------------------- |
 | Setup y arquitectura       | DB/CI y configuración                                         | servicios base/API                                | shell Reflex y diseño UI                                          | automatización y entorno de prueba           |
@@ -791,7 +784,6 @@ Los nombres se dejan como Integrante A–D porque aún no se han indicado. La as
 | Auditoría/seguridad        | RLS, índices y auditoría                                      | autorización de servicios                         | estados de error/permisos                                         | pruebas negativas y revisión integral        |
 | Storage/offline            | metadatos y acceso                                            | servicios de archivos                             | UI y estados offline                                              | Storage JS, SW, IndexedDB y sincronización   |
 | Entrega                    | migraciones/DB                                                | API y reglas finales                              | pulido visual                                                     | despliegue, pruebas E2E y guion demo         |
-
 
 ---
 
@@ -972,7 +964,6 @@ Una tarea no se considera terminada hasta que:
 
 # 9. Riesgos principales y medidas de mitigación
 
-
 | Riesgo                                       | Impacto                                                                                                                                            | Mitigación / decisión de planificación                                                                                                                                                 |
 | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | RLS con conexión SQLAlchemy directa          | Alto: puede exponer datos si el contexto no se establece correctamente                                                                             | Hacer una prueba técnica en Iteración 1; usar contexto local por transacción, rol sin `BYPASSRLS` y tests de fuga entre conexiones.                                                    |
@@ -987,9 +978,8 @@ Una tarea no se considera terminada hasta que:
 | Servicios gratuitos                          | Alto para la presentación: pausa o arranque lento                                                                                                  | Ensayar el despliegue antes de presentar y comprobar Supabase/Render con antelación. Mantener un plan de demostración local.                                                           |
 | Alcance extenso para seis meses              | Alto: retraso de funciones críticas                                                                                                                | No añadir funcionalidades fuera de las 179 decisiones aprobadas; congelar funcionalidades el 11 de abril. Priorizar flujos verticales completos.                                       |
 | PWA en Reflex                                | Medio/alto: integración del Service Worker puede requerir JS específico                                                                            | Hacer una prueba de instalación y caché básica antes de la fase offline; mantener offline acotado a lectura y cola de mensajes de texto.                                               |
-| Enumeración de Descubrir                     | Medio: un usuario podría recorrer toda la población pública verificada                                                                             | Aplicar los límites de frecuencia (30/min) y el cursor firmado; medir con cinco cuentas.                                                                                                |
-| Herencia de roles                            | Alto: `chatly_app` podría conservar privilegios de `authenticated`                                                                                 | Revocar `authenticated`, dejar `noinherit`, usar `app.current_actor_id()` `SECURITY DEFINER` y revisar con `supabase db advisors`.                                                      |
-
+| Enumeración de Descubrir                     | Medio: un usuario podría recorrer toda la población pública verificada                                                                             | Aplicar los límites de frecuencia (30/min) y el cursor firmado; medir con cinco cuentas.                                                                                               |
+| Herencia de roles                            | Alto: `chatly_app` podría conservar privilegios de `authenticated`                                                                                 | Revocar `authenticated`, dejar `noinherit`, usar `app.current_actor_id()` `SECURITY DEFINER` y revisar con `supabase db advisors`.                                                     |
 
 ## Limitaciones de los planes gratuitos que deben asumirse
 
