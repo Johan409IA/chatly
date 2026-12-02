@@ -1,0 +1,267 @@
+/* Descubrir (Iteración 8): tarjetas de personas y grupos sobre el tema
+   oscuro de cristal. Mantiene el acento #3d8bff y los tokens de Radix. */
+
+.chatly-discover__shell {
+  min-height: 100vh;
+  background: radial-gradient(1200px 600px at 20% -10%, #16324f 0%, #0b1220 55%, #070c16 100%);
+  padding: 2rem 1.25rem 4rem;
+  display: flex;
+  justify-content: center;
+}
+
+.chatly-discover {
+  width: min(720px, 100%);
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 1.25rem;
+  padding: 1.5rem;
+  backdrop-filter: blur(14px);
+}
+
+.chatly-discover__title {
+  font-size: 1.4rem;
+  font-weight: 600;
+  color: #f4f7fb;
+}
+
+.chatly-discover__tabs {
+  width: 100%;
+}
+
+.chatly-discover__tab {
+  border-radius: 999px;
+  padding: 0.35rem 0.9rem;
+  color: #9fb0c7;
+  font-size: 0.85rem;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.chatly-discover__tab--active {
+  color: #ffffff;
+  border-color: #3d8bff;
+  background: rgba(61, 139, 255, 0.16);
+}
+
+.chatly-discover__card {
+  width: 100%;
+  text-align: left;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 0.9rem;
+  padding: 0.75rem 0.9rem;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+
+.chatly-discover__card:hover {
+  border-color: rgba(61, 139, 255, 0.55);
+  transform: translateY(-1px);
+}
+
+.chatly-discover__avatar {
+  position: relative;
+  width: 3.4rem;
+  height: 3.4rem;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #4a93ff, #1f6beb);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.chatly-discover__avatar--group {
+  width: 2.9rem;
+  height: 2.9rem;
+}
+
+.chatly-discover__avatar-initials {
+  color: #ffffff;
+  font-weight: 600;
+  font-size: 0.95rem;
+  letter-spacing: 0.02em;
+}
+
+.chatly-discover__dot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 0.7rem;
+  height: 0.7rem;
+  border-radius: 50%;
+  background: #55647a;
+  border: 2px solid #0b1220;
+}
+
+.chatly-discover__dot--online {
+  background: #38d39f;
+}
+
+.chatly-discover__name {
+  color: #f4f7fb;
+  font-weight: 600;
+  font-size: 0.95rem;
+}
+
+.chatly-discover__count {
+  color: #9fb0c7;
+  font-size: 0.78rem;
+}
+
+.chatly-discover__description {
+  color: #c3cfe0;
+  font-size: 0.82rem;
+  line-height: 1.35;
+}
+
+.chatly-discover__tags {
+  background: rgba(61, 139, 255, 0.12);
+  border: 1px solid rgba(61, 139, 255, 0.35);
+  border-radius: 999px;
+  padding: 0.12rem 0.6rem;
+  width: fit-content;
+}
+
+.chatly-discover__tags-text,
+.chatly-discover__tag-text {
+  color: #bcd4ff;
+  font-size: 0.74rem;
+}
+
+.chatly-discover__tag {
+  background: rgba(61, 139, 255, 0.12);
+  border: 1px solid rgba(61, 139, 255, 0.35);
+  border-radius: 999px;
+  padding: 0.12rem 0.6rem;
+}
+
+.chatly-discover__badge-full {
+  color: #ffb84d;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.chatly-discover__detail {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 1rem;
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.chatly-discover__detail-title {
+  color: #f4f7fb;
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+
+.chatly-discover__close {
+  color: #9fb0c7;
+}
+
+.chatly-discover__cta {
+  background: linear-gradient(135deg, #4a93ff, #1f6beb);
+  color: #ffffff;
+  border-radius: 999px;
+  font-weight: 600;
+}
+
+.chatly-discover__cta--disabled {
+  opacity: 0.45;
+}
+
+.chatly-discover__ok {
+  color: #38d39f;
+  font-size: 0.82rem;
+}
+
+.chatly-discover__search {
+  width: 100%;
+}
+
+.chatly-discover__search-input {
+  width: 100%;
+}
+
+.chatly-discover__status {
+  padding: 2.5rem 0;
+}
+
+.chatly-discover__more {
+  margin-top: 0.25rem;
+}
+
+.chatly-discover__empty {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px dashed rgba(255, 255, 255, 0.14);
+  border-radius: 1rem;
+  padding: 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  align-items: center;
+  text-align: center;
+}
+
+.chatly-discover__empty-title {
+  color: #f4f7fb;
+  font-weight: 600;
+}
+
+.chatly-discover__empty-copy {
+  color: #9fb0c7;
+  font-size: 0.85rem;
+  max-width: 26rem;
+}
+
+.chatly-discover__empty-link {
+  color: #3d8bff;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+/* Panel modal del perfil público sobre el chat. */
+.chatly-discover__modal {
+  position: absolute;
+  inset: 0;
+  background: rgba(3, 7, 14, 0.65);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  z-index: 30;
+}
+
+.chatly-discover__modal .chatly-discover__detail {
+  width: min(420px, 100%);
+  max-height: 80%;
+  overflow-y: auto;
+}
+
+/* Chips de intereses reutilizados por el panel de perfil. */
+.chatly-profile__tag {
+  background: rgba(61, 139, 255, 0.12);
+  border: 1px solid rgba(61, 139, 255, 0.35);
+  border-radius: 999px;
+  padding: 0.12rem 0.6rem;
+}
+
+.chatly-profile__tag-text {
+  color: #bcd4ff;
+  font-size: 0.74rem;
+}
+
+/* Selector de intereses del grupo y bandeja del administrador. */
+.chatly-discover__tag--selected {
+  background: rgba(61, 139, 255, 0.35);
+  border-color: #3d8bff;
+  color: #ffffff;
+}
+
+.chatly-discover__request-row {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 0.8rem;
+  padding: 0.5rem 0.7rem;
+}

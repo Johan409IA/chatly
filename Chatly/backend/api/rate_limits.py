@@ -1,0 +1,41 @@
+"""Dependencias de límite de frecuencia sobre endpoints autenticados (§14).
+
+Se aplican después de `VerifiedActor` en cada router; la clave es el `user_id`
+del actor, no la IP. Los contadores viven en memoria (`core/rate_limit`): una
+sola instancia, sin Redis. Al exceder se lanza `RateLimitedError` (429 con
+`Retry-After`).
+"""
+
+from Chatly.backend.api.deps import VerifiedActor
+from Chatly.backend.core.jwt import Actor
+from Chatly.backend.core.rate_limit import get_rate_limiter
+from Chatly.backend.core.settings import get_settings
+
+_DISCOVER_SCOPE = "discover"
+_JOIN_CREATE_SCOPE = "join_request_create"
+_JOIN_QUERY_SCOPE = "join_request_query"
+
+
+def _check(scope: str, actor: Actor) -> None:
+    settings = get_settings()
+    limit = {
+        _DISCOVER_SCOPE: settings.rate_limit_discover_per_minute,
+        _JOIN_CREATE_SCOPE: settings.rate_limit_join_request_create_per_minute,
+        _JOIN_QUERY_SCOPE: settings.rate_limit_join_request_query_per_minute,
+    }[scope]
+    get_rate_limiter().check(f"{scope}:{actor.id}", limit=limit)
+
+
+async def discover_rate_limit(actor: VerifiedActor) -> None:
+    """Límite de Descubrir: personas, grupos, búsqueda y detalle (30/min)."""
+    _check(_DISCOVER_SCOPE, actor)
+
+
+async def join_request_create_rate_limit(actor: VerifiedActor) -> None:
+    """Límite de creación de solicitudes (10/min)."""
+    _check(_JOIN_CREATE_SCOPE, actor)
+
+
+async def join_request_query_rate_limit(actor: VerifiedActor) -> None:
+    """Límite de consulta de la solicitud propia (60/min)."""
+    _check(_JOIN_QUERY_SCOPE, actor)

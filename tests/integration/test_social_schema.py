@@ -63,12 +63,25 @@ async def entorno_social(db_available):
         pytest.skip("Se necesitan 3 perfiles reales para las pruebas sociales.")
 
     a, b, c = perfiles
-    conversacion_directa = await _admin_scalar(
-        "insert into public.conversaciones (tipo, creado_por, "
-        "usuario_directo_menor, usuario_directo_mayor) "
-        "values ('direct', :actor, least(:a, :b), greatest(:a, :b)) returning id",
-        {"actor": a, "a": a, "b": b},
+    # Reutilizar el chat directo real si ya existe (uq_conversaciones_par_directo):
+    # borrar solo lo que esta prueba crea (lección de MEMORY).
+    directa_existente = await _admin_scalar(
+        "select id from public.conversaciones "
+        "where tipo = 'direct' and usuario_directo_menor = least(:a, :b) "
+        "and usuario_directo_mayor = greatest(:a, :b) and eliminado_en is null limit 1",
+        {"a": a, "b": b},
     )
+    directa_creada = False
+    if directa_existente is None:
+        conversacion_directa = await _admin_scalar(
+            "insert into public.conversaciones (tipo, creado_por, "
+            "usuario_directo_menor, usuario_directo_mayor) "
+            "values ('direct', :actor, least(:a, :b), greatest(:a, :b)) returning id",
+            {"actor": a, "a": a, "b": b},
+        )
+        directa_creada = True
+    else:
+        conversacion_directa = directa_existente
     grupo_1 = await _admin_scalar(
         "insert into public.conversaciones (tipo, nombre, creado_por, administrador_id) "
         "values ('group', 'Pruebas Sociales 1', :actor, :actor) returning id",
@@ -98,16 +111,22 @@ async def entorno_social(db_available):
             "grupo_2": UUID(str(grupo_2)),
         }
     finally:
-        await _admin(
-            [
-                "delete from public.solicitudes_union where conversacion_id in "
-                f"('{grupo_1}', '{grupo_2}')",
-                "delete from public.intereses_conversacion where conversacion_id in "
-                f"('{grupo_1}', '{grupo_2}')",
+        limpieza = [
+            "delete from public.solicitudes_union where conversacion_id in "
+            f"('{grupo_1}', '{grupo_2}')",
+            "delete from public.intereses_conversacion where conversacion_id in "
+            f"('{grupo_1}', '{grupo_2}')",
+        ]
+        if directa_creada:
+            limpieza.append(
                 "delete from public.conversaciones where id in "
-                f"('{conversacion_directa}', '{grupo_1}', '{grupo_2}')",
-            ]
-        )
+                f"('{conversacion_directa}', '{grupo_1}', '{grupo_2}')"
+            )
+        else:
+            limpieza.append(
+                f"delete from public.conversaciones where id in ('{grupo_1}', '{grupo_2}')"
+            )
+        await _admin(limpieza)
 
 
 async def _admin(statements: list[str]) -> None:

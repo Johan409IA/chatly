@@ -45,6 +45,8 @@
   var typingIdleTimer = 0;
   var ingestQueue = [];
   var ingestBusy = false;
+  var watchedPresence = {}; // userId -> true (terceros observados en Descubrir)
+  var MAX_WATCHED_PRESENCE = 20; // límite de canales de terceros simultáneos
 
   function apiBase() {
     if (!rawApiBase) {
@@ -566,6 +568,69 @@
     }
   }
 
+  // ------------------------------------------------ Presence de terceros
+  // Descubrir observa `presence:user:<uid>` de perfiles públicos (Q173, §3.2).
+  // RLS solo entrega los canales autorizados; aquí se refleja el indicador.
+
+  function reportPresence(userId, online) {
+    api("/api/realtime/presence", {
+      method: "POST",
+      body: { user_id: userId, online: online },
+    }).catch(function () {});
+  }
+
+  function attachPresenceHandlers(channel, userId) {
+    function sync() {
+      var presenceState = channel.presenceState() || {};
+      var entries = presenceState[userId];
+      reportPresence(userId, !!(entries && entries.length > 0));
+    }
+    channel.on("presence", { event: "sync" }, sync);
+    channel.on("presence", { event: "join" }, sync);
+    channel.on("presence", { event: "leave" }, sync);
+  }
+
+  function watchPresence(userIds) {
+    if (!client || !actorId) {
+      return;
+    }
+    var wanted = (userIds || []).slice(0, MAX_WATCHED_PRESENCE);
+    Object.keys(watchedPresence).forEach(function (userId) {
+      if (wanted.indexOf(userId) === -1) {
+        var topic = "presence:user:" + userId;
+        var state = channels[topic];
+        if (state && state.channel) {
+          client.removeChannel(state.channel);
+        }
+        delete channels[topic];
+        delete watchedPresence[userId];
+        reportPresence(userId, false);
+      }
+    });
+    wanted.forEach(function (userId) {
+      if (watchedPresence[userId] || userId === actorId) {
+        return;
+      }
+      var state = channelState("presence:user:" + userId, "presence-remote");
+      watchedPresence[userId] = true;
+      if (state.channel) {
+        return;
+      }
+      var channel = client.channel(state.topic, { config: { private: true } });
+      attachPresenceHandlers(channel, userId);
+      channel.subscribe(function (status) {
+        if (status === "SUBSCRIBED") {
+          state.backoff = 0;
+          return;
+        }
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+          scheduleReconnect(state);
+        }
+      });
+      state.channel = channel;
+    });
+  }
+
   // ------------------------------------------------------------ API
 
   window.ChatlyRealtime = {
@@ -617,6 +682,7 @@
       }
     },
     typing: typing,
+    watchPresence: watchPresence,
     shutdown: function () {
       if (refreshTimer) {
         window.clearTimeout(refreshTimer);
@@ -636,6 +702,7 @@
       typingOthers = {};
       conversationIds = [];
       activeId = "";
+      watchedPresence = {};
       accessToken = "";
       actorId = "";
       bootstrapped = false;
