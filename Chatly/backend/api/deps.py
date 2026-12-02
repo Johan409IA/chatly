@@ -22,9 +22,21 @@ from Chatly.backend.repositories.conversation_repository import (
     ConversationRepository,
     get_conversation_repository,
 )
+from Chatly.backend.repositories.discovery_repository import (
+    DiscoveryRepository,
+    get_discovery_repository,
+)
+from Chatly.backend.repositories.join_request_repository import (
+    JoinRequestRepository,
+    get_join_request_repository,
+)
 from Chatly.backend.repositories.message_repository import (
     MessageRepository,
     get_message_repository,
+)
+from Chatly.backend.repositories.poll_repository import (
+    PollRepository,
+    get_poll_repository,
 )
 from Chatly.backend.repositories.profile_repository import (
     ProfileRepository,
@@ -102,3 +114,29 @@ def get_message_repository_dep() -> MessageRepository:
 
 
 MessageRepositoryDep = Annotated[MessageRepository, Depends(get_message_repository_dep)]
+
+
+def get_poll_repository_dep() -> PollRepository:
+    """Dependencia FastAPI: repositorio de encuestas (sustituible en pruebas)."""
+    return get_poll_repository()
+
+
+PollRepositoryDep = Annotated[PollRepository, Depends(get_poll_repository_dep)]
+
+
+def get_discovery_repository_dep() -> DiscoveryRepository:
+    """Dependencia FastAPI: repositorio de Descubrir (sustituible en pruebas)."""
+    return get_discovery_repository()
+
+
+DiscoveryRepositoryDep = Annotated[DiscoveryRepository, Depends(get_discovery_repository_dep)]
+
+
+def get_join_request_repository_dep() -> JoinRequestRepository:
+    """Dependencia FastAPI: repositorio de solicitudes de unión."""
+    return get_join_request_repository()
+
+
+JoinRequestRepositoryDep = Annotated[
+    JoinRequestRepository, Depends(get_join_request_repository_dep)
+]

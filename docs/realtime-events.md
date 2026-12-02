@@ -433,13 +433,22 @@ Cookie: chatly_at=...
 
 | Campo | Obligatorio | Valores |
 |---|---|---|
-| `conversation_id` | Sí | UUID de la conversación asociada al canal. |
+| `conversation_id` | Condicional | UUID de la conversación asociada al canal. En `reaction`/`poll_*` la fila no la trae y se omite: el backend la resuelve al releer la entidad bajo RLS. Cuando llega, debe coincidir con la conversación real; si difiere, se responde 204. |
 | `kind` | Sí | `message`, `reaction`, `poll`, `poll_option`, `poll_vote`, `conversation`, `membership`. |
 | `event` | Sí | `INSERT`, `UPDATE` o `DELETE`; los borrados funcionales normales son `UPDATE`. |
 | `entity_id` | Sí | UUID de la fila afectada. |
+| `message_id` | No | Pista del cliente para localizar el mensaje afectado (borrados de reacciones/votos, donde la fila ya no existe). Nunca autoriza. |
+| `viewport` | No | Pista de UX (`bottom` cuando el usuario estaba al final del chat abierto) para decidir si un mensaje nuevo muestra la píldora de «N mensajes nuevos». Nunca altera la autorización. |
 | `sent_at` | Sí | Fecha ISO 8601 UTC del evento; sirve para observabilidad, no para autorizar. |
 
 Los eventos `typing`, `join_request.*`, `conversation.access_revoked` y `discover.*` no pasan por este endpoint: son Broadcast efímeros y se procesan en sus topics privados correspondientes.
+
+**Notas de implementación (2026-12-01):**
+
+- El reflejo del indicador de escritura usa `POST /api/realtime/typing` (`{conversation_id, user_ids}`): el bridge mantiene la expiración de 5 s y reporta quién sigue escribiendo; el backend resuelve los nombres visibles de integrantes activos y los empuja al estado. Es un indicador, no una fuente de verdad.
+- Tras reconectar un canal de conversación, el bridge envía un ingest `kind="membership"` con `event="UPDATE"` para resincronizar los últimos 50 mensajes y el resumen de la bandeja (§10).
+- La publicación `supabase_realtime` incluye, con la migración `0011_realtime`, solo las tablas existentes (conversaciones, miembros_conversacion, mensajes, reacciones_mensaje); las de encuestas se añaden en su propia migración (Iteración 7) junto con la suscripción de `poll*` en el bridge.
+- `join_request.*`, `conversation.access_revoked` y `discover.*` se emiten mediante triggers sobre las tablas de negocio que invocan `app.publish_social_event(...)` en la misma transacción (la entrega ocurre tras el commit).
 
 ### 9.2 Procesamiento en el backend
 

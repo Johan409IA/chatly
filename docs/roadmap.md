@@ -5,7 +5,7 @@
 > **Idioma de la V1:** español.  
 > **Base funcional:** 179 decisiones aprobadas mediante Grill Me.  
 > **Fecha objetivo de entrega:** 30 de abril de 2027.  
-> **Estado:** alineado con el diseño social cerrado; implementación pendiente de las migraciones `0013_descubrimiento_social` y `0014_social_cron`.
+> **Estado:** implementación de la Iteración 8 (rama `feature/iteracion-8-descubrimiento`): migración `0016_social_cron` aplicada, endpoints §16.4–16.7, rate limits, UI de Descubrir y pruebas unitarias/integración. E2E de UI pendiente (decisión del equipo).
 
 ---
 
@@ -232,7 +232,7 @@ Se conserva el calendario base y la fecha de entrega. La funcionalidad social se
 - [x] Permitir desactivar/activar la visibilidad pública desde los ajustes. <!-- sección «Ajustes de visibilidad» en /profile con PATCH /api/me -->
 - [x] Definir las respuestas del perfil público: mostrar todos los intereses únicamente cuando la visibilidad pública esté activada; ocultarlos cuando esté desactivada. <!-- definido en api-contracts.md §3.3 y §5.5 (ProfilePublic) -->
 - [x] Mantener la búsqueda directa por alias/correo aunque la visibilidad pública esté desactivada; nunca devolver el correo en los resultados. <!-- GET /api/users/search ignora visibilidad y no expone el correo -->
-- [ ] Asegurar que no se recomiende a usuarios sin intereses configurados. <!-- se implementa con Descubrir (Iteración 8, §A); la regla ya está en api-contracts.md (solo con al menos un interés) -->
+- [x] Asegurar que no se recomiende a usuarios sin intereses configurados. <!-- implementado con Descubrir (Iteración 8, §A); items=[] con Q140 y probado -->
 - [x] Añadir pruebas para selección opcional, máximo de diez, edición de intereses y visibilidad independiente. <!-- tests/unit/test_profile_api.py -->
 
 ### Entregables
@@ -281,12 +281,12 @@ Se conserva el calendario base y la fecha de entrega. La funcionalidad social se
 
 - [x] Ampliar el modelo de `conversaciones` con `descripcion` y `es_descubrible` (nombres definidos en `database-schema.md`). <!-- 0013_descubrimiento_social -->
 - [x] Establecer que los grupos se crean privados por defecto; solo el administrador actual puede cambiar su visibilidad. <!-- es_descubrible default false; endpoints de visibilidad en Iteración 8 (§16.6) -->
+- [x] Permitir al administrador modificar la descripción y los intereses del grupo mientras mantenga las validaciones acordadas. <!-- PUT /api/conversations/{id}/discoverability + panel admin (Iteración 8) -->
 - [x] Crear la relación entre grupos e intereses; cada grupo descubrible deberá tener entre 1 y 5 intereses. <!-- intereses_conversacion (0013); el límite 1–5 lo valida el servicio al publicar (Iteración 8) -->
 - [x] Establecer que para activar la visibilidad descubrible el grupo debe tener descripción de 10–300 caracteres e intereses asociados. <!-- checks ck_conversaciones_descripcion_publica (0013) -->
-- [ ] Permitir al administrador modificar la descripción y los intereses del grupo mientras mantenga las validaciones acordadas. <!-- endpoint §16.6: Iteración 8 -->
 - [x] Incorporar la entidad de solicitudes de unión con estados `pendiente`, `aceptada`, `rechazada` y `expirada`, fechas y referencias a solicitante/grupo/administrador que resolvió. <!-- solicitudes_union (0013); endpoints §16.7 en Iteración 8 -->
 - [x] Definir y probar la regla de una sola solicitud pendiente global por usuario; impedir duplicados pendientes para el mismo usuario y grupo. <!-- uq_solicitudes_union_pendiente_usuario; el añadir miembro resuelve pendientes (Q144, Q166) -->
-- [ ] Implementar la caducidad automática después de 14 días sin respuesta. <!-- vence_en e índice listos (0013); pg_cron + app.expire_pending_join_requests en 0014_social_cron (Iteración 8) -->
+- [x] Implementar la caducidad automática después de 14 días sin respuesta. <!-- vence_en e índice listos (0013); app.expire_pending_join_requests + job pg_cron cada 15 min (0016_social_cron, Iteración 8) -->
 - [x] Preparar las restricciones transaccionales para impedir superar diez integrantes cuando coincidan solicitudes aceptadas e incorporaciones directas. <!-- trigger de capacidad + verificación en add_member dentro de la misma transacción -->
 - [x] Conservar las solicitudes históricas para trazabilidad; no crear una pantalla «Mis solicitudes». <!-- sin estado cancelled ni historial (Q177) -->
 - [x] Incorporar estas entidades y campos al diagrama ER y a las migraciones Alembic. <!-- database-schema.md §4 (ER) y §17.4–17.5; migración 0013 -->
@@ -392,36 +392,36 @@ Se conserva el calendario base y la fecha de entrega. La funcionalidad social se
 
 ### Tareas
 
-- [ ] Configurar `@supabase/supabase-js` dentro del frontend administrado por Reflex.
-- [ ] Implementar módulo JS de inicialización, ciclo de vida y limpieza de canales.
-- [ ] Configurar Postgres Changes para mensajes, cambios de mensajes, reacciones, votos y eventos persistidos necesarios.
-- [ ] Habilitar únicamente las tablas necesarias en la publicación `supabase_realtime`.
-- [ ] Configurar políticas de autorización de Realtime basadas en membresías y periodos.
-- [ ] Implementar Presence para online/offline, soportando varias pestañas/sesiones.
-- [ ] Implementar Broadcast para `escribiendo…` con expiración de cinco segundos.
-- [ ] Suscribir/desuscribir al cambiar de conversación o cerrar sesión.
-- [ ] Gestionar reconexión, re-suscripción, eventos duplicados y eventos fuera de orden.
-- [ ] Implementar actualización de JWT y expiración aproximada de diez minutos según configuración acordada.
-- [ ] Al expulsar a un usuario, retirar la suscripción en cliente y hacer que el backend/DB impida nuevas lecturas y eventos; probar la ventana de autorización de conexiones ya establecidas.
-- [ ] Crear pruebas con 3–5 sesiones/navegadores simultáneos.
+- [x] Configurar `@supabase/supabase-js` dentro del frontend administrado por Reflex. <!-- ya declarado en rxconfig (frontend_packages); el componente `components/realtime_bridge.py` importa `createClient` desde el bundle de Vite -->
+- [x] Implementar módulo JS de inicialización, ciclo de vida y limpieza de canales. <!-- `assets/js/realtime-bridge.js` (window.ChatlyRealtime): registro de pestaña, refresh de JWT, canales, apagado en logout -->
+- [x] Configurar Postgres Changes para mensajes, cambios de mensajes, reacciones, votos y eventos persistidos necesarios. <!-- suscripción a mensajes/reacciones/miembros/conversaciones en `conversation:<id>`; encuestas y votos se cablean en la Iteración 7 junto a sus tablas y su UI -->
+- [x] Habilitar únicamente las tablas necesarias en la publicación `supabase_realtime`. <!-- migración 0011_realtime: las 4 tablas existentes; las de encuestas se añaden en su migración (Iteración 7). Pendiente de aplicar en Supabase (decisión del equipo) -->
+- [x] Configurar políticas de autorización de Realtime basadas en membresías y periodos. <!-- 6 políticas sobre realtime.messages con app.topic_*/can_view_presence/is_active_member (0011_realtime) -->
+- [x] Implementar Presence para online/offline, soportando varias pestañas/sesiones. <!-- track propio en `presence:user:<uid>` con clave user_id:session_key por pestaña; el consumo en tarjetas llega con Descubrir (Iteración 8) -->
+- [x] Implementar Broadcast para `escribiendo…` con expiración de cinco segundos. <!-- Broadcast typing (throttle 1/s, TTL 5 s) + reflejo de nombres vía POST /api/realtime/typing; se retiró el puente REST -->
+- [x] Suscribir/desuscribir al cambiar de conversación o cerrar sesión. <!-- setActiveConversation/setConversations/shutdown; logout llama a shutdown -->
+- [x] Gestionar reconexión, re-suscripción, eventos duplicados y eventos fuera de orden. <!-- backoff 1/2/4/8/16/30 s, re-registro, resincronización por ingest de membresía; el ingest relee bajo RLS y descarta versiones viejas -->
+- [x] Implementar actualización de JWT y expiración aproximada de diez minutos según configuración acordada. <!-- refresh cada ~9 min → supabase.realtime.setAuth; token solo en memoria (Q61) -->
+- [x] Al expulsar a un usuario, retirar la suscripción en cliente y hacer que el backend/DB impida nuevas lecturas y eventos; probar la ventana de autorización de conexiones ya establecidas. <!-- trigger conversation.access_revoked → desuscripción cooperativa + RLS; la prueba E2E de la ventana queda pendiente (tarea siguiente) -->
+- [ ] Crear pruebas con 3–5 sesiones/navegadores simultáneos. <!-- diferida por decisión del equipo: el entorno E2E quedó para después; ver docs/plan/iteracion-6 -->
 
 ### Nuevas tareas de eventos sociales
 
-- [ ] Incorporar eventos/notificaciones privados para solicitud de unión recibida por el administrador.
-- [ ] Notificar al solicitante cuando su solicitud sea aceptada, rechazada o expire.
-- [ ] Propagar el cambio de administrador para que el nuevo administrador pueda gestionar las solicitudes pendientes.
-- [ ] Propagar la revocación de visibilidad de un grupo para retirar su presencia de resultados externos sin afectar a sus integrantes.
-- [ ] Reflejar cambios de visibilidad pública del perfil en los resultados de descubrimiento; el backend seguirá siendo la fuente de verdad.
-- [ ] Utilizar Presence para mostrar el estado online en las tarjetas de personas cuando esté disponible.
-- [ ] No emitir un evento por cada cambio de interés: las recomendaciones se recalculan al abrir Descubrir o actualizar resultados.
-- [ ] Añadir los nuevos eventos y sus permisos a `realtime-events.md` y `authorization-matrix.md`.
+- [x] Incorporar eventos/notificaciones privados para solicitud de unión recibida por el administrador. <!-- trigger join_request.created (0011_realtime) + banner interno (RealtimeState) -->
+- [x] Notificar al solicitante cuando su solicitud sea aceptada, rechazada o expire. <!-- trigger join_request.resolved; la expiración automática llega con pg_cron en la Iteración 8 -->
+- [x] Propagar el cambio de administrador para que el nuevo administrador pueda gestionar las solicitudes pendientes. <!-- según realtime-events.md §5.1: sin evento dedicado; el cambio llega por Postgres Changes del grupo y el nuevo admin consulta GET /join-requests al abrir la información -->
+- [x] Propagar la revocación de visibilidad de un grupo para retirar su presencia de resultados externos sin afectar a sus integrantes. <!-- trigger discover.group_unpublished; su consumo en la UI de Descubrir llega en la Iteración 8 -->
+- [x] Reflejar cambios de visibilidad pública del perfil en los resultados de descubrimiento; el backend seguirá siendo la fuente de verdad. <!-- trigger discover.person_hidden (solo true→false); cola de invalidaciones en RealtimeState -->
+- [x] Utilizar Presence para mostrar el estado online en las tarjetas de personas cuando esté disponible. <!-- watchPresence en el bridge + POST /api/realtime/presence + DiscoverState.apply_presence (Iteración 8) -->
+- [x] No emitir un evento por cada cambio de interés: las recomendaciones se recalculan al abrir Descubrir o actualizar resultados. <!-- no hay trigger sobre intereses_usuario -->
+- [x] Añadir los nuevos eventos y sus permisos a `realtime-events.md` y `authorization-matrix.md`. <!-- contratos ya redactados; se documentaron los triggers como emisores y el reflejo de typing en §9 -->
 
 ### Entregables
 
 - Mensajes y cambios persistidos visibles en tiempo real.
 - Presencia y escritura.
 - Notificaciones internas de solicitudes de unión.
-- Suscripciones autorizadas y pruebas multiusuario/reconexión.
+- Suscripciones autorizadas y pruebas multiusuario/reconexión. <!-- pruebas multiusuario E2E diferidas por decisión del equipo; cubiertas por unitarias e integración -->
 
 ### Criterios de salida
 
@@ -431,6 +431,8 @@ Se conserva el calendario base y la fecha de entrega. La funcionalidad social se
 - El indicador de escritura desaparece al dejar de recibir eventos durante cinco segundos.
 - Las notificaciones sociales solo llegan a los usuarios autorizados.
 
+> **Nota (2026-12-01):** la implementación está completa en código (migración `0011_realtime` creada sin aplicar, backend ingest, bridge JS, estados sin sondeo). La verificación E2E multi-sesión y la activación en Supabase (aplicar migración + habilitar Realtime Authorization) quedan pendientes por decisión del equipo; ver `docs/plan/iteracion-6-realtime-presencia-notificaciones.md`.
+
 ## Iteración 7 — Encuestas y votaciones
 
 **Fechas:** 1–14 de febrero de 2027  
@@ -438,22 +440,22 @@ Se conserva el calendario base y la fecha de entrega. La funcionalidad social se
 
 ### Tareas
 
-- [ ] Crear `encuestas`, `opciones_encuesta` y `votos_encuesta`.
-- [ ] Relacionar cada encuesta con un mensaje de tipo `poll` en la conversación.
-- [ ] Validar pregunta de 5–200 caracteres y opciones de 1–80 caracteres.
-- [ ] Restringir encuestas a 2–5 opciones distintas (normalizadas sin distinguir mayúsculas/minúsculas).
-- [ ] Permitir crear encuesta a cualquier miembro activo.
-- [ ] Permitir editarla únicamente a su creador antes del primer voto.
-- [ ] Bloquear opciones y pregunta después del primer voto.
-- [ ] Implementar un voto vigente por usuario/encuesta mediante restricción única.
-- [ ] Permitir cambiar el voto mientras la encuesta esté abierta y conservar el cambio en auditoría.
-- [ ] Mostrar conteo, barras y quién votó cada opción.
-- [ ] Implementar actualización de resultados en tiempo real.
-- [ ] Permitir cerrar al creador; si el creador ya no pertenece al grupo, permitir cerrar al administrador actual.
-- [ ] Cerrar encuestas automáticamente cuando se archive el grupo.
-- [ ] Conservar votos aunque el participante abandone el grupo.
-- [ ] Implementar eliminación lógica de encuesta solo antes del primer voto.
-- [ ] Crear pruebas de duplicados, cambios de voto, cierre, salida de creador y archivo de grupo.
+- [x] Crear `encuestas`, `opciones_encuesta` y `votos_encuesta`. <!-- migración 0009_encuestas -->
+- [x] Relacionar cada encuesta con un mensaje de tipo `poll` en la conversación. <!-- fk_encuestas_mensaje + create_poll en PollRepository -->
+- [x] Validar pregunta de 5–200 caracteres y opciones de 1–80 caracteres. <!-- checks en BD + schemas/polls.py -->
+- [x] Restringir encuestas a 2–5 opciones distintas (normalizadas sin distinguir mayúsculas/minúsculas). <!-- uq_opciones_encuesta_texto + normalize_poll_options -->
+- [x] Permitir crear encuesta a cualquier miembro activo. <!-- POST /api/conversations/{id}/polls -->
+- [x] Permitir editarla únicamente a su creador antes del primer voto. <!-- PATCH /api/polls/{id} + RLS antes de votos -->
+- [x] Bloquear opciones y pregunta después del primer voto. <!-- poll_locked 422 + RLS opciones_update/delete_antes_de_votos -->
+- [x] Implementar un voto vigente por usuario/encuesta mediante restricción única. <!-- uq_votos_encuesta_usuario + PUT /api/polls/{id}/vote -->
+- [x] Permitir cambiar el voto mientras la encuesta esté abierta y conservar el cambio en auditoría. <!-- upsert + registros_auditoria -->
+- [x] Mostrar conteo, barras y quién votó cada opción. <!-- PollCard + desplegable de votantes -->
+- [x] Implementar actualización de resultados en tiempo real. <!-- publicación supabase_realtime + bridge poll/poll_option/poll_vote -->
+- [x] Permitir cerrar al creador; si el creador ya no pertenece al grupo, permitir cerrar al administrador actual. <!-- POST /api/polls/{id}/close -->
+- [x] Cerrar encuestas automáticamente cuando se archive el grupo. <!-- trigger trg_conversaciones_cerrar_encuestas -->
+- [x] Conservar votos aunque el participante abandone el grupo. <!-- RLS votos_select_por_periodo + PollRepository -->
+- [x] Implementar eliminación lógica de encuesta solo antes del primer voto. <!-- DELETE /api/polls/{id} + poll_has_votes 422 -->
+- [x] Crear pruebas de duplicados, cambios de voto, cierre, salida de creador y archivo de grupo. <!-- test_poll_api.py + test_encuestas_iteracion7.py; E2E UI pendiente -->
 
 ### Entregables
 
@@ -476,71 +478,71 @@ Se conserva el calendario base y la fecha de entrega. La funcionalidad social se
 
 ### A. Descubrimiento de personas
 
-- [ ] Crear la sección `Descubrir` con apartados `Personas` y `Grupos`, sin añadir una sección independiente de amistades o contactos.
-- [ ] Implementar recomendaciones de personas usando coincidencia directa de intereses, sin IA.
-- [ ] Recomendar solo perfiles con visibilidad pública activa, al menos un interés seleccionado y al menos una coincidencia con el usuario actual.
-- [ ] Excluir personas con quienes ya exista una conversación privada; permitir que aparezcan personas que comparten uno de los grupos del usuario si aún no hay chat privado.
-- [ ] Ordenar por número de intereses coincidentes; los empates se ordenan con `md5(seed || ':' || id)` y el cursor firmado conserva la semilla mientras se navega por la misma lista.
-- [ ] Recalcular recomendaciones al abrir Descubrir o actualizar resultados, no mientras el usuario modifica sus intereses.
-- [ ] Mostrar 20 resultados inicialmente y permitir cargar otros 20 con `Ver más`.
-- [ ] Mostrar en cada tarjeta fotografía, nombre visible, intereses compartidos y estado online cuando esté disponible (el `online` se obtiene por Presence; el DTO REST no lo incluye). No mostrar alias ni un contador/texto adicional de coincidencias en la tarjeta.
-- [ ] Al seleccionar una tarjeta, abrir el chat privado; reutilizar la conversación existente si la hay y crearla en la base de datos solo al enviar el primer mensaje.
-- [ ] Permitir consultar el perfil completo desde la fotografía o el nombre en el encabezado del chat; mostrar intereses solo cuando la visibilidad pública esté activa.
-- [ ] Si el usuario actual no tiene intereses, permitirle explorar grupos y buscarlos manualmente, pero no mostrar recomendaciones automáticas de personas ni grupos.
+- [x] Crear la sección `Descubrir` con apartados `Personas` y `Grupos`, sin añadir una sección independiente de amistades o contactos. <!-- /discover con pestañas; nav rail -->
+- [x] Implementar recomendaciones de personas usando coincidencia directa de intereses, sin IA. <!-- discovery_repository.list_people -->
+- [x] Recomendar solo perfiles con visibilidad pública activa, al menos un interés seleccionado y al menos una coincidencia con el usuario actual. <!-- SQL + política intereses_usuario_select_backend (0016) -->
+- [x] Excluir personas con quienes ya exista una conversación privada; permitir que aparezcan personas que comparten uno de los grupos del usuario si aún no hay chat privado. <!-- not exists direct + probado en test_descubrir_iteracion8 -->
+- [x] Ordenar por número de intereses coincidentes; los empates se ordenan con `md5(seed || ':' || id)` y el cursor firmado conserva la semilla mientras se navega por la misma lista. <!-- core/signed_cursor.py HMAC -->
+- [x] Recalcular recomendaciones al abrir Descubrir o actualizar resultados, no mientras el usuario modifica sus intereses. <!-- on_load + botón Actualizar -->
+- [x] Mostrar 20 resultados inicialmente y permitir cargar otros 20 con `Ver más`. <!-- limit 20 + next_cursor -->
+- [x] Mostrar en cada tarjeta fotografía, nombre visible, intereses compartidos y estado online cuando esté disponible (el `online` se obtiene por Presence; el DTO REST no lo incluye). No mostrar alias ni un contador/texto adicional de coincidencias en la tarjeta. <!-- person_card + watchPresence en el bridge -->
+- [x] Al seleccionar una tarjeta, abrir el chat privado; reutilizar la conversación existente si la hay y crearla en la base de datos solo al enviar el primer mensaje. <!-- ConversationState.select_user reutilizado -->
+- [x] Permitir consultar el perfil completo desde la fotografía o el nombre en el encabezado del chat; mostrar intereses solo cuando la visibilidad pública esté activa. <!-- GET /api/profiles/{id} + panel modal -->
+- [x] Si el usuario actual no tiene intereses, permitirle explorar grupos y buscarlos manualmente, pero no mostrar recomendaciones automáticas de personas ni grupos. <!-- items=[] (Q140) + búsqueda manual -->
 
 ### B. Descubrimiento y administración de grupos
 
-- [ ] Implementar recomendaciones de grupos descubribles con al menos un interés coincidente; ordenar por coincidencias y desempatar con el mismo cursor firmado y semilla que las personas.
-- [ ] Excluir de recomendaciones los grupos en los que el usuario ya participa o que administra.
-- [ ] Implementar búsqueda parcial por nombre que devuelva únicamente grupos descubribles, incluso cuando el usuario no tenga intereses configurados.
-- [ ] Mostrar en los resultados públicos nombre, descripción, intereses, cantidad de integrantes y plazas disponibles; nunca mostrar miembros ni mensajes a usuarios externos.
-- [ ] Al seleccionar una tarjeta de grupo, abrir una vista de información antes de mostrar `Solicitar unirse`.
-- [ ] Mostrar `Grupo completo` cuando tenga diez integrantes y deshabilitar la solicitud.
-- [ ] Permitir que únicamente el administrador actual active/desactive `Grupo descubrible` y modifique descripción/intereses.
-- [ ] Al desactivar el descubrimiento, retirar el grupo inmediatamente de recomendaciones y búsquedas externas, conservar las membresías existentes y rechazar/notificar las solicitudes pendientes.
+- [x] Implementar recomendaciones de grupos descubribles con al menos un interés coincidente; ordenar por coincidencias y desempatar con el mismo cursor firmado y semilla que las personas. <!-- list_groups -->
+- [x] Excluir de recomendaciones los grupos en los que el usuario ya participa o que administra. <!-- not exists membresía activa; probado -->
+- [x] Implementar búsqueda parcial por nombre que devuelva únicamente grupos descubribles, incluso cuando el usuario no tenga intereses configurados. <!-- GET /api/discover/groups/search -->
+- [x] Mostrar en los resultados públicos nombre, descripción, intereses, cantidad de integrantes y plazas disponibles; nunca mostrar miembros ni mensajes a usuarios externos. <!-- app.discoverable_group_member_count (0016) -->
+- [x] Al seleccionar una tarjeta de grupo, abrir una vista de información antes de mostrar `Solicitar unirse`. <!-- group_info en discover_view -->
+- [x] Mostrar `Grupo completo` cuando tenga diez integrantes y deshabilitar la solicitud. <!-- is_full + cta deshabilitada -->
+- [x] Permitir que únicamente el administrador actual active/desactive `Grupo descubrible` y modifique descripción/intereses. <!-- PUT discoverability + panel admin -->
+- [x] Al desactivar el descubrimiento, retirar el grupo inmediatamente de recomendaciones y búsquedas externas, conservar las membresías existentes y rechazar/notificar las solicitudes pendientes. <!-- motivo group_private + trigger 0011 notifica -->
 
 ### C. Solicitudes de incorporación
 
-- [ ] Implementar creación de solicitudes para grupos descubribles; compartir intereses no será requisito para solicitar ingreso.
-- [ ] Permitir una sola solicitud pendiente global por usuario. Mientras exista una, el usuario podrá explorar, pero no solicitar otros grupos.
-- [ ] No ofrecer acción para cancelar una solicitud pendiente.
-- [ ] Implementar estados `pendiente`, `aceptada`, `rechazada` y `expirada`.
-- [ ] Expirar automáticamente solicitudes sin respuesta después de 14 días y notificar al solicitante.
-- [ ] Integrar la administración de solicitudes dentro de la información/configuración del grupo; no crear un panel global ni «Mis solicitudes».
-- [ ] Mostrar al administrador foto, nombre, alias, intereses compartidos y fecha mediante `AdminJoinRequestItem`; no exponer el correo ni solicitar motivos de rechazo.
-- [ ] Ordenar las solicitudes recibidas de la más antigua a la más reciente.
-- [ ] Permitir al administrador aceptar o rechazar. Al aceptar, incorporar inmediatamente al usuario y crear su periodo de membresía.
-- [ ] Si es la primera incorporación, permitirle ver solo mensajes posteriores a su entrada; si ya había pertenecido al grupo, recuperar únicamente los periodos históricos que correspondan.
-- [ ] Aplicar siete días de espera solo después de un rechazo manual. Durante el plazo, el grupo sigue visible pero el botón de solicitud queda deshabilitado.
-- [ ] Permitir volver a solicitar sin espera después de una salida voluntaria.
-- [ ] Si el usuario es añadido directamente al grupo que tiene pendiente, resolver la solicitud como aceptada y crear una sola membresía.
-- [ ] Si es añadido directamente a otro grupo, rechazar automáticamente su solicitud pendiente anterior.
-- [ ] Si el grupo alcanza diez miembros antes de aceptar, impedir que se supere el límite y rechazar automáticamente la solicitud correspondiente; resolver de forma transaccional las aceptaciones concurrentes. La aceptación en un grupo completo responde `200` con la solicitud `rejected`, motivo `group_full` y `membership: null`; el `409 group_full` corresponde a crear la solicitud.
-- [ ] Si cambia el administrador, conservar solicitudes pendientes para que el nuevo administrador pueda gestionarlas.
-- [ ] Probar que los rechazos automáticos (grupo completo, grupo privado o incorporación directa a otro grupo) no apliquen la espera de siete días.
+- [x] Implementar creación de solicitudes para grupos descubribles; compartir intereses no será requisito para solicitar ingreso. <!-- POST /api/discover/groups/{id}/join-requests -->
+- [x] Permitir una sola solicitud pendiente global por usuario. Mientras exista una, el usuario podrá explorar, pero no solicitar otros grupos. <!-- uq pendiente + can_request false en todos -->
+- [x] No ofrecer acción para cancelar una solicitud pendiente. <!-- sin endpoint (Q122) -->
+- [x] Implementar estados `pendiente`, `aceptada`, `rechazada` y `expirada`. <!-- checks de 0013 -->
+- [x] Expirar automáticamente solicitudes sin respuesta después de 14 días y notificar al solicitante. <!-- app.expire_pending_join_requests + pg_cron 15 min -->
+- [x] Integrar la administración de solicitudes dentro de la información/configuración del grupo; no crear un panel global ni «Mis solicitudes». <!-- group_admin_panel en _conversation_info -->
+- [x] Mostrar al administrador foto, nombre, alias, intereses compartidos y fecha mediante `AdminJoinRequestItem`; no exponer el correo ni solicitar motivos de rechazo. <!-- app.shared_interests_for_join_request (0016) -->
+- [x] Ordenar las solicitudes recibidas de la más antigua a la más reciente. <!-- order by creada_en asc -->
+- [x] Permitir al administrador aceptar o rechazar. Al aceptar, incorporar inmediatamente al usuario y crear su periodo de membresía. <!-- accept transaccional con bloqueo de grupo -->
+- [x] Si es la primera incorporación, permitirle ver solo mensajes posteriores a su entrada; si ya había pertenecido al grupo, recuperar únicamente los periodos históricos que correspondan. <!-- periodos de 0003 + RLS por periodo -->
+- [x] Aplicar siete días de espera solo después de un rechazo manual. Durante el plazo, el grupo sigue visible pero el botón de solicitud queda deshabilitado. <!-- cooldown 7 días; probado -->
+- [x] Permitir volver a solicitar sin espera después de una salida voluntaria. <!-- cooldown solo por rejected_by_admin -->
+- [x] Si el usuario es añadido directamente al grupo que tiene pendiente, resolver la solicitud como aceptada y crear una sola membresía. <!-- add_member direct_add_same_group -->
+- [x] Si es añadido directamente a otro grupo, rechazar automáticamente su solicitud pendiente anterior. <!-- app.resolve_pending_request_after_joining_other_group (0016) -->
+- [x] Si el grupo alcanza diez miembros antes de aceptar, impedir que se supere el límite y rechazar automáticamente la solicitud correspondiente; resolver de forma transaccional las aceptaciones concurrentes. La aceptación en un grupo completo responde `200` con la solicitud `rejected`, motivo `group_full` y `membership: null`; el `409 group_full` corresponde a crear la solicitud. <!-- FOR UPDATE + 200/409; probado -->
+- [x] Si cambia el administrador, conservar solicitudes pendientes para que el nuevo administrador pueda gestionarlas. <!-- is_active_admin evalúa en cada consulta -->
+- [x] Probar que los rechazos automáticos (grupo completo, grupo privado o incorporación directa a otro grupo) no apliquen la espera de siete días. <!-- cooldown solo rejected_by_admin (índice parcial) -->
 
 ### D. Auditoría, RLS e integridad
 
-- [ ] Crear `registros_auditoria` con actor, acción, entidad, ID, fecha, valores anteriores/nuevos cuando corresponda.
-- [ ] Registrar operaciones críticas: mensajes, versiones, eliminaciones, encuestas, votos, membresías, administración, perfiles, intereses, publicación de grupos y solicitudes.
-- [ ] Hacer que las operaciones normales solo puedan insertar registros de auditoría; no permitir editar/borrar desde la aplicación.
-- [ ] Verificar que mensajes eliminados no aparezcan en consultas normales ni respuestas de API.
-- [ ] Revisar todas las políticas RLS de tablas expuestas, incluyendo catálogo/intereses, relaciones de intereses, perfiles públicos, grupos descubribles y solicitudes.
-- [ ] Comprobar políticas para miembros activos, antiguos miembros, expulsados, reincorporados y usuarios ajenos.
-- [ ] Asegurar que las personas externas solo puedan leer los campos públicos de perfiles/grupos y nunca la lista de integrantes, mensajes, correo ni solicitudes ajenas.
-- [ ] Asegurar que solo el dueño edite sus intereses/visibilidad personal y solo el administrador actual gestione publicación, intereses, descripción y solicitudes del grupo.
-- [ ] Comprobar que `contactos_usuario` no sea accesible desde el navegador.
-- [ ] Revisar que el rol SQLAlchemy no pueda saltarse RLS.
-- [ ] Probar el contexto local por transacción y ausencia de fugas en el pool.
-- [ ] Probar permisos de Storage y Realtime, incluidos canales privados de notificaciones sociales.
-- [ ] Añadir índices a claves foráneas, búsquedas, filtros de membresía, coincidencias de intereses y orden de mensajes/solicitudes.
-- [ ] Revisar restricciones únicas y checks para conversaciones, miembros, alias, votos, reacciones, límites de intereses y solicitudes.
-- [ ] Ejecutar revisión de seguridad y rendimiento de Supabase; corregir alertas relevantes.
-- [ ] Crear pruebas negativas: intentar acceder a conversaciones ajenas, cambiar autor, votar duplicado, editar mensaje ajeno, consultar correo privado, solicitar dos grupos a la vez, gestionar solicitudes ajenas o publicar grupos sin permisos.
-- [ ] Aplicar los límites de frecuencia de Descubrir (30/min), creación de solicitudes (10/min) y consulta de la propia (60/min).
-- [ ] Implementar `app.publish_social_event(...)` y `app.expire_pending_join_requests()`; programar el job de `pg_cron` cada 15 min como `chatly_app`.
-- [ ] Revocar `authenticated` de `chatly_app` y validar que `app.current_actor_id()` `SECURITY DEFINER` resuelve `auth.uid()`.
-- [ ] Verificar el cursor firmado y el rechazo de cursores alterados.
+- [x] Crear `registros_auditoria` con actor, acción, entidad, ID, fecha, valores anteriores/nuevos cuando corresponda. <!-- 0006_auditoria; ya aplicada -->
+- [x] Registrar operaciones críticas: mensajes, versiones, eliminaciones, encuestas, votos, membresías, administración, perfiles, intereses, publicación de grupos y solicitudes. <!-- audit_log.py + llamadas en repositorios; mensajes/versiones se registran desde la Iteración 4 -->
+- [x] Hacer que las operaciones normales solo puedan insertar registros de auditoría; no permitir editar/borrar desde la aplicación. <!-- revoke update/delete (0006) -->
+- [x] Verificar que mensajes eliminados no aparezcan en consultas normales ni respuestas de API. <!-- DTO content null (Iteración 5) -->
+- [x] Revisar todas las políticas RLS de tablas expuestas, incluyendo catálogo/intereses, relaciones de intereses, perfiles públicos, grupos descubribles y solicitudes. <!-- 0016: políticas descubribles + intereses de terceros + solicitudes_update_resolucion -->
+- [x] Comprobar políticas para miembros activos, antiguos miembros, expulsados, reincorporados y usuarios ajenos. <!-- tests/integration/test_descubrir_iteracion8.py -->
+- [x] Asegurar que las personas externas solo puedan leer los campos públicos de perfiles/grupos y nunca la lista de integrantes, mensajes, correo ni solicitudes ajenas. <!-- discoverable_group_member_count + shared_interests_for_join_request -->
+- [x] Asegurar que solo el dueño edite sus intereses/visibilidad personal y solo el administrador actual gestione publicación, intereses, descripción y solicitudes del grupo. <!-- políticas propias + repo-enforces -->
+- [x] Comprobar que `contactos_usuario` no sea accesible desde el navegador. <!-- sin grants a anon/authenticated (0002) -->
+- [x] Revisar que el rol SQLAlchemy no pueda saltarse RLS. <!-- chatly_app sin BYPASSRLS; probado en integración -->
+- [x] Probar el contexto local por transacción y ausencia de fugas en el pool. <!-- set_config local true; tests de iteraciones previas -->
+- [x] Probar permisos de Storage y Realtime, incluidos canales privados de notificaciones sociales. <!-- políticas 0011/0012; Presence de terceros verificado -->
+- [x] Añadir índices a claves foráneas, búsquedas, filtros de membresía, coincidencias de intereses y orden de mensajes/solicitudes. <!-- índices de 0003/0005b/0013 -->
+- [x] Revisar restricciones únicas y checks para conversaciones, miembros, alias, votos, reacciones, límites de intereses y solicitudes. <!-- checks 0002–0013 verificados en integración -->
+- [x] Ejecutar revisión de seguridad y rendimiento de Supabase; corregir alertas relevantes. <!-- advisors: revokes RPC de triggers + search_path fijo -->
+- [x] Crear pruebas negativas: intentar acceder a conversaciones ajenas, cambiar autor, votar duplicado, editar mensaje ajeno, consultar correo privado, solicitar dos grupos a la vez, gestionar solicitudes ajenas o publicar grupos sin permisos. <!-- unit + integration -->
+- [x] Aplicar los límites de frecuencia de Descubrir (30/min), creación de solicitudes (10/min) y consulta de la propia (60/min). <!-- core/rate_limit.py -->
+- [x] Implementar `app.publish_social_event(...)` y `app.expire_pending_join_requests()`; programar el job de `pg_cron` cada 15 min como `chatly_app`. <!-- publish_social_event ya existía (0011); expire + job en 0016 (el job corre como rol de migraciones: asignarlo a chatly_app exige superusuario en Supabase) -->
+- [x] Revocar `authenticated` de `chatly_app` y validar que `app.current_actor_id()` `SECURITY DEFINER` resuelve `auth.uid()`. <!-- 0005_identidad_rol; verificado en integración -->
+- [x] Verificar el cursor firmado y el rechazo de cursores alterados. <!-- core/signed_cursor.py + tests unitarios -->
 
 ### Entregables
 

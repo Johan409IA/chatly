@@ -149,9 +149,7 @@ def test_parse_message_page_reacciones_malformadas_se_ignoran() -> None:
     items, _, _ = ConversationState._parse_message_page(cuerpo)
 
     assert items is not None
-    assert [(r.emoji, r.count, r.reacted_by_me) for r in items[0].reactions] == [
-        ("✅", 1, False)
-    ]
+    assert [(r.emoji, r.count, r.reacted_by_me) for r in items[0].reactions] == [("✅", 1, False)]
 
 
 def test_parse_message_page_resuelve_textos_de_sistema() -> None:
@@ -196,9 +194,7 @@ def test_los_emojis_de_reaccion_coinciden_con_el_backend() -> None:
 
     from Chatly.backend.schemas.chat import ReactionBody
 
-    permitidos_backend = set(
-        typing.get_args(ReactionBody.model_fields["emoji"].annotation)
-    )
+    permitidos_backend = set(typing.get_args(ReactionBody.model_fields["emoji"].annotation))
     assert set(conversation_state._REACTION_EMOJIS) == permitidos_backend
     assert len(conversation_state._REACTION_EMOJIS) == 7
 
@@ -225,5 +221,81 @@ def test_estado_mensajeria_it5_definiciones_y_usos() -> None:
         "toggle_reaction",
         "handle_reaction_result",
         "scroll_to_new_messages",
+        "open_poll_composer",
+        "close_poll_composer",
+        "create_poll",
+        "handle_create_poll_result",
+        "vote_poll",
+        "handle_vote_poll_result",
+        "start_edit_poll",
+        "cancel_edit_poll",
+        "submit_edit_poll",
+        "handle_edit_poll_result",
+        "close_poll",
+        "handle_close_poll_result",
+        "ask_delete_poll",
+        "cancel_delete_poll",
+        "confirm_delete_poll",
+        "handle_delete_poll_result",
     ):
         assert f"def {evento}(" in fuente, f"Falta el evento {evento}"
+
+
+def test_parse_message_page_lee_encuesta_y_porcentajes() -> None:
+    """Los mensajes `type='poll'` (§3.5) pueblan `PollItem` con porcentajes."""
+    cuerpo = {
+        "items": [
+            {
+                "id": "m-poll",
+                "type": "poll",
+                "content": None,
+                "created_at": "2026-12-01T18:00:00Z",
+                "author": {"id": "u1", "alias": "johan"},
+                "poll": {
+                    "id": "p1",
+                    "message_id": "m-poll",
+                    "question": "¿Dónde nos reunimos?",
+                    "status": "open",
+                    "created_by": "u1",
+                    "created_at": "2026-12-01T18:00:00Z",
+                    "closed_at": None,
+                    "options": [
+                        {
+                            "id": "o1",
+                            "text": "Biblioteca",
+                            "votes": 3,
+                            "voter_ids": ["u1", "u2", "u3"],
+                        },
+                        {"id": "o2", "text": "Cafetería", "votes": 1, "voter_ids": ["u4"]},
+                    ],
+                    "my_option_id": "o1",
+                    "can_edit": False,
+                    "can_close": True,
+                    "can_delete": False,
+                },
+            }
+        ]
+    }
+
+    items, _, _ = ConversationState._parse_message_page(cuerpo)
+
+    assert items is not None
+    poll = items[0].poll
+    assert poll is not None
+    assert poll.question == "¿Dónde nos reunimos?"
+    assert poll.total_votes == 4
+    assert poll.options[0].percentage == 75
+    assert poll.options[0].voted_by_me is True
+    assert poll.options[1].percentage == 25
+    assert poll.options[1].voted_by_me is False
+    assert poll.can_close is True
+
+
+def test_validacion_borrador_encuesta_repite_reglas_q88() -> None:
+    assert "5 y 200" in ConversationState._validate_poll_draft("abc", ["A", "B"])
+    assert "repetir" in ConversationState._validate_poll_draft(
+        "¿Pregunta válida?", ["Opción", " opción "]
+    )
+    assert (
+        ConversationState._validate_poll_draft("¿Pregunta válida?", ["Opción 1", "Opción 2"]) == ""
+    )

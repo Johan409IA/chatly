@@ -98,8 +98,6 @@ class _FakeMessageRepository:
         self.last_list_kwargs: dict = {}
         self.error: DomainError | None = None
         self.last_read_message_id: UUID | None = None
-        self.last_typing: tuple[str, str, bool] | None = None
-        self.typing_names: list[str] = []
         self.last_edit: tuple[str, str, str] | None = None
         self.last_delete: tuple[str, str] | None = None
         self.last_reaction: tuple[str, str, str] | None = None
@@ -171,18 +169,6 @@ class _FakeMessageRepository:
             raise self.error
         self.last_read_message_id = message_id
         return ReadResponse(last_read_message_id=message_id, last_read_at=_BASE_TIME)
-
-    async def record_typing(
-        self, actor_id: str, conversation_id: str, *, is_typing: bool
-    ) -> None:
-        if self.error is not None:
-            raise self.error
-        self.last_typing = (conversation_id, actor_id, is_typing)
-
-    async def list_typing(self, actor_id: str, conversation_id: str) -> list[str]:
-        if self.error is not None:
-            raise self.error
-        return list(self.typing_names)
 
     async def edit_message(self, actor_id: str, message_id: str, content: str) -> Message:
         if self.error is not None:
@@ -581,70 +567,6 @@ def test_historial_incluye_el_estado_de_lectura(cliente: TestClient) -> None:
     }
 
 
-# ------------------------------------------- typing efímero (puente REST)
-
-
-def test_signal_de_escritura_responde_200(cliente: TestClient) -> None:
-    response = cliente.post(
-        f"/api/conversations/{_CONVERSACION_ID}/typing",
-        json={"is_typing": True},
-        headers=_HEADERS,
-    )
-
-    assert response.status_code == 200
-    assert response.json() == {"accepted": True}
-    typing = cliente.fake.last_typing  # type: ignore[attr-defined]
-    assert typing == (str(_CONVERSACION_ID), str(_ACTOR_ID), True)
-
-
-def test_fin_de_escritura_llega_con_is_typing_false(cliente: TestClient) -> None:
-    response = cliente.post(
-        f"/api/conversations/{_CONVERSACION_ID}/typing",
-        json={"is_typing": False},
-        headers=_HEADERS,
-    )
-
-    assert response.status_code == 200
-    typing = cliente.fake.last_typing  # type: ignore[attr-defined]
-    assert typing == (str(_CONVERSACION_ID), str(_ACTOR_ID), False)
-
-
-def test_signal_de_escritura_sin_sesion_responde_401(cliente: TestClient) -> None:
-    response = cliente.post(
-        f"/api/conversations/{_CONVERSACION_ID}/typing",
-        json={"is_typing": True},
-    )
-
-    assert response.status_code == 401
-
-
-def test_signal_de_escritura_sin_membresia_responde_403(cliente: TestClient) -> None:
-    cliente.fake.error = ForbiddenError("No perteneces a esta conversación.")  # type: ignore[attr-defined]
-    response = cliente.post(
-        f"/api/conversations/{_CONVERSACION_ID}/typing",
-        json={"is_typing": True},
-        headers=_HEADERS,
-    )
-
-    assert response.status_code == 403
-
-
-def test_consulta_de_escritura_devuelve_los_nombres(cliente: TestClient) -> None:
-    cliente.fake.typing_names = ["Keller"]  # type: ignore[attr-defined]
-    response = cliente.get(
-        f"/api/conversations/{_CONVERSACION_ID}/typing", headers=_HEADERS
-    )
-
-    assert response.status_code == 200
-    assert response.json() == {"typing": ["Keller"]}
-
-
-def test_consulta_de_escritura_sin_sesion_responde_401(cliente: TestClient) -> None:
-    response = cliente.get(f"/api/conversations/{_CONVERSACION_ID}/typing")
-
-    assert response.status_code == 401
-
-
 # ------------------------------------- PATCH /api/messages/{id} (§8.3)
 
 
@@ -763,9 +685,7 @@ def test_reaccionar_sin_sesion_responde_401(cliente: TestClient) -> None:
 
 
 def test_quitar_reaccion_responde_204(cliente: TestClient) -> None:
-    response = cliente.delete(
-        f"/api/messages/{_MENSAJE_ID}/reaction", headers=_HEADERS
-    )
+    response = cliente.delete(f"/api/messages/{_MENSAJE_ID}/reaction", headers=_HEADERS)
 
     assert response.status_code == 204
     assert cliente.fake.last_unreact == (  # type: ignore[attr-defined]
@@ -785,13 +705,7 @@ def test_historial_incluye_reacciones(cliente: TestClient) -> None:
 
     async def con_reacciones(*args, **kwargs):
         return MessageList(
-            items=[
-                _mensaje(
-                    reactions=[
-                        ReactionSummary(emoji="❤️", count=2, reacted_by_me=False)
-                    ]
-                )
-            ],
+            items=[_mensaje(reactions=[ReactionSummary(emoji="❤️", count=2, reacted_by_me=False)])],
             next_cursor=None,
         )
 

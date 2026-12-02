@@ -733,6 +733,21 @@ create policy mensajes_update_propio on public.mensajes
         and autor_id = (select app.current_actor_id())
         and (select app.is_active_member(conversacion_id))
     );
+
+create policy mensajes_soft_delete_poll on public.mensajes
+    for update to chatly_app
+    using (
+        tipo = 'poll'
+        and autor_id = (select app.current_actor_id())
+        and (select app.is_active_member(conversacion_id))
+        and eliminado_en is null
+    )
+    with check (
+        tipo = 'poll'
+        and autor_id = (select app.current_actor_id())
+        and (select app.is_active_member(conversacion_id))
+        and eliminado_en is not null
+    );
 ```
 
 - La lectura se limita al periodo de membresía que cubre `creado_en`.
@@ -928,9 +943,24 @@ create policy opciones_update_antes_de_votos on public.opciones_encuesta
               )
         )
     );
+
+create policy opciones_delete_antes_de_votos on public.opciones_encuesta
+    for delete to chatly_app
+    using (
+        exists (
+            select 1
+            from public.encuestas e
+            where e.id = encuesta_id
+              and e.creada_por = (select app.current_actor_id())
+              and (select app.is_active_member(e.conversacion_id))
+              and not exists (
+                  select 1 from public.votos_encuesta v where v.encuesta_id = e.id
+              )
+        )
+    );
 ```
 
-- Las opciones solo se modifican por el creador antes del primer voto.
+- Las opciones solo se modifican o reemplazan por el creador antes del primer voto (`PATCH /api/polls/{id}`).
 - No se concede escritura a `authenticated`.
 
 ### 5.11 `votos_encuesta`
@@ -1642,7 +1672,7 @@ grant select, insert on public.mensajes to chatly_app;
 grant select, insert on public.versiones_mensaje to chatly_app;
 grant select, insert on public.reacciones_mensaje to chatly_app;
 grant select, insert on public.encuestas to chatly_app;
-grant select, insert on public.opciones_encuesta to chatly_app;
+grant select, insert, delete on public.opciones_encuesta to chatly_app;
 grant select, insert on public.votos_encuesta to chatly_app;
 
 -- Catálogo social: solo lectura de aplicación

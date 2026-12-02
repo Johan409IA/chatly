@@ -854,12 +854,14 @@ order by o.posicion;
 | `0006_auditoria` | `registros_auditoria`, sus índices, RLS de solo inserción y grants mínimos |
 | `0007_rls` | Funciones de autorización (`app.is_verified_actor`, `app.has_membership`, `app.has_period`, `app.is_active_member`, `app.is_active_admin`, `app.can_bootstrap_membership`), políticas RLS y grants de `conversaciones`, `miembros_conversacion`, `preferencias_conversacion`, `mensajes`, `versiones_mensaje` y `reacciones_mensaje`; trigger de protección de periodos y `SECURITY DEFINER` en `tocar_actividad_conversacion` |
 | `0008_auth_sync` | Trigger de sincronización de `correo_verificado_en` (con guardia si `auth.users` no existe) y backfill |
-| `0009_encuestas` | `encuestas`, `opciones_encuesta`, `votos_encuesta` |
+| `0009_encuestas` | `encuestas`, `opciones_encuesta`, `votos_encuesta`, RLS/grants, publicación Realtime y cierre automático al archivar (encadenada tras `0011_realtime`) |
 | `0010_grants` | Rol `chatly_app`, privilegios mínimos globales, `security_invoker` de la vista y `revoke` de `anon`/`authenticated` |
 | `0011_realtime` | Publicación `supabase_realtime` y políticas de `realtime.messages` |
 | `0012_storage` | Bucket `avatars`, políticas de Storage y límites de tamaño/tipo |
-| `0013_descubrimiento_social` | Descubribilidad y descripción de grupos, intereses de grupos (`intereses_conversacion`), solicitudes de unión, índices, reglas transaccionales, RLS y grants |
-| `0014_social_cron` | Extensión `pg_cron`, función `app.publish_social_event(...)` y programación de `app.expire_pending_join_requests()` cada 15 minutos como `chatly_app` |
+| `0013_descubrimiento_social` | Descubribilidad y descripción de grupos, intereses de grupos (`intereses_conversacion`), solicitudes de unión, índices, reglas transaccionales, RLS y grants **(aplicada)** |
+| `0014_rls_chat_directo` | Función `app.can_seed_direct_membership` y políticas RLS del chat directo (aplicada; ocupa la numeración que §15 reservaba a la migración social) |
+| `0015_lecturas_membresia` | `ultimo_mensaje_leido_id`/`ultimo_leido_en` en `miembros_conversacion` y lecturas por periodo (aplicada) |
+| `0016_social_cron` | RLS de descubrimiento (`conversaciones_select_backend_descubribles`, intereses de terceros, `solicitudes_update_resolucion`), funciones `app.discoverable_group_member_count`, `app.shared_interests_for_join_request`, `app.resolve_pending_request_after_joining_other_group` y `app.expire_pending_join_requests`, job de `pg_cron` cada 15 minutos y endurecimiento de funciones trigger **(aplicada)** |
 
 > **Cambio de orden (2026-11-15):** el bloque original `0006_encuestas` → `0009_grants` se renumeró a `0006_auditoria` → `0009_encuestas`, y `0012_auth_sync` pasó a `0008_auth_sync`. Motivo: la API de conversaciones y mensajes necesita auditoría, políticas RLS, grants y el espejo de verificación **antes** de empezar, mientras que las encuestas no bloquean a nadie. Ninguna de las revisiones movidas estaba aplicada (`alembic_version` estaba en `0005b_intereses`), así que la renumeración no rompe entornos. Los prefijos numéricos siguen coincidiendo con el orden de ejecución.
 >

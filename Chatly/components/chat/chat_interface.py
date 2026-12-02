@@ -2,6 +2,10 @@
 
 import reflex as rx
 
+from Chatly.components.discover.public_profile_panel import public_profile_panel
+from Chatly.components.groups.group_admin_panel import group_admin_panel
+from Chatly.components.polls.poll_card import poll_card, poll_composer
+from Chatly.components.realtime_bridge import realtime_bridge
 from Chatly.state.conversation_state import (
     _REACTION_EMOJIS,
     ConversationItem,
@@ -10,6 +14,8 @@ from Chatly.state.conversation_state import (
     ReactionItem,
     UserItem,
 )
+from Chatly.state.public_profile_state import PublicProfileState
+from Chatly.state.realtime_state import RealtimeState
 from Chatly.state.session_state import SessionState
 
 # Red de nodos del panel central: decorativa, puramente visual.
@@ -178,6 +184,7 @@ def _navigation_rail() -> rx.Component:
         ),
         rx.vstack(
             _navigation_item("messages_square", "Chats", active=True),
+            _navigation_item("compass", "Descubrir", href="/discover"),
             _navigation_item("users_round", "Comunidades"),
             _navigation_item("users", "Amigos"),
             _navigation_item("user_round", "Perfil", href="/profile"),
@@ -675,7 +682,11 @@ def _message(message: MessageItem) -> rx.Component:
                         class_name="chatly-chat__message-author",
                     ),
                 ),
-                rx.text(message.content, class_name="chatly-chat__message-content"),
+                rx.cond(
+                    (message.message_type == "poll") & ~message.deleted,
+                    poll_card(message),
+                    rx.text(message.content, class_name="chatly-chat__message-content"),
+                ),
                 rx.hstack(
                     rx.cond(
                         message.edited & ~message.deleted,
@@ -937,13 +948,33 @@ def _active_conversation() -> rx.Component:
                 ),
             ),
             rx.vstack(
-                rx.text(
-                    rx.cond(
-                        ConversationState.selected_conversation_id != "",
-                        ConversationState.selected_conversation_name,
-                        ConversationState.selected_recipient_name,
+                # Perfil público desde el encabezado (§A): disponible en el
+                # chat abierto desde Descubrir/búsqueda, donde el estado
+                # conoce al destinatario.
+                rx.cond(
+                    ConversationState.selected_recipient_id != "",
+                    rx.button(
+                        rx.cond(
+                            ConversationState.selected_conversation_id != "",
+                            ConversationState.selected_conversation_name,
+                            ConversationState.selected_recipient_name,
+                        ),
+                        class_name="chatly-chat__active-name",
+                        variant="ghost",
+                        type="button",
+                        aria_label="Ver perfil público",
+                        on_click=PublicProfileState.load_profile(
+                            ConversationState.selected_recipient_id
+                        ),
                     ),
-                    class_name="chatly-chat__active-name",
+                    rx.text(
+                        rx.cond(
+                            ConversationState.selected_conversation_id != "",
+                            ConversationState.selected_conversation_name,
+                            ConversationState.selected_recipient_name,
+                        ),
+                        class_name="chatly-chat__active-name",
+                    ),
                 ),
                 rx.text(
                     rx.cond(
@@ -1023,9 +1054,26 @@ def _active_conversation() -> rx.Component:
             class_name="chatly-chat__messages-wrap",
         ),
         rx.form(
+            poll_composer(),
             _reply_chip(),
             _edit_chip(),
             rx.hstack(
+                rx.cond(
+                    (ConversationState.selected_conversation_id != "")
+                    & (ConversationState.editing_message_id == ""),
+                    rx.tooltip(
+                        rx.button(
+                            rx.icon("bar_chart_2", size=18),
+                            on_click=ConversationState.open_poll_composer,
+                            class_name="chatly-poll__trigger",
+                            variant="ghost",
+                            type="button",
+                            aria_label="Crear encuesta",
+                        ),
+                        content="Crear encuesta",
+                    ),
+                    rx.fragment(),
+                ),
                 rx.text_area(
                     value=ConversationState.message_draft,
                     on_change=ConversationState.set_message_draft,
@@ -1125,6 +1173,7 @@ def _conversation_info() -> rx.Component:
                     ),
                     class_name="chatly-chat__info-card",
                 ),
+                group_admin_panel(),
                 class_name="chatly-chat__info-content",
                 align="center",
                 spacing="3",
@@ -1139,18 +1188,60 @@ def _conversation_info() -> rx.Component:
     )
 
 
+def _realtime_notice() -> rx.Component:
+    """Banner de avisos internos (Realtime): solicitudes y revocaciones.
+
+    Los avisos son efímeros y no son la fuente de verdad (realtime-events.md
+    §5): muestran el resumen y el estado definitivo se consulta por la API.
+    """
+    return rx.cond(
+        RealtimeState.has_notice,
+        rx.hstack(
+            rx.icon(
+                rx.cond(
+                    RealtimeState.notice_kind == "conversation.access_revoked",
+                    "shield_off",
+                    "bell_ring",
+                ),
+                size=15,
+            ),
+            rx.text(RealtimeState.notice, class_name="chatly-chat__notice-text"),
+            rx.button(
+                rx.icon("x", size=13),
+                on_click=RealtimeState.dismiss_notice,
+                class_name="chatly-chat__notice-close",
+                variant="ghost",
+                type="button",
+                aria_label="Cerrar aviso",
+            ),
+            class_name=rx.cond(
+                RealtimeState.notice_kind == "conversation.access_revoked",
+                "chatly-chat__notice chatly-chat__notice--alert",
+                "chatly-chat__notice",
+            ),
+            role="status",
+            align="center",
+            spacing="2",
+        ),
+        rx.fragment(),
+    )
+
+
 def chat_interface() -> rx.Component:
     """Interfaz principal; no incluye contenido simulado."""
     return rx.box(
+        realtime_bridge(),
         _navigation_rail(),
         _conversation_list(),
         rx.box(
             _network_backdrop(),
+            _realtime_notice(),
             rx.cond(
                 ConversationState.has_selected_chat,
                 _active_conversation(),
                 _empty_conversation(),
             ),
+            public_profile_panel(),
             class_name="chatly-chat__main",
         ),
         _conversation_info(),

@@ -33,6 +33,7 @@ from Chatly.backend.core.errors import (
     ValidationError,
 )
 from Chatly.backend.database.session import actor_transaction
+from Chatly.backend.repositories.audit_log import insert_audit as _insert_audit
 from Chatly.backend.schemas.chat import (
     ConversationDetail,
     ConversationList,
@@ -110,6 +111,7 @@ _LIST_CONVERSATIONS_SQL = text(
     ) lm on true
     where c.eliminado_en is null
       and (cast(:include_hidden as boolean) or coalesce(pref.oculta, false) = false)
+      and (cast(:conversation_id as uuid) is null or c.id = :conversation_id)
     order by c.ultimo_mensaje_en desc nulls last, c.id
     """
 )
@@ -141,6 +143,25 @@ def _preview(row) -> str | None:
     return content
 
 
+def _summary(row) -> ConversationSummary:
+    """Fila de la bandeja al DTO `ConversationSummary` (§3.6)."""
+    return ConversationSummary(
+        id=row.id,
+        type=row.tipo,
+        name=row.nombre or "Usuario",
+        avatar_url=row.ruta_avatar,
+        initials=_initials(row.nombre or "Usuario"),
+        last_message_at=row.ultimo_mensaje_en,
+        last_message_preview=_preview(row),
+        unread_count=int(row.no_leidos),
+        is_archived=bool(row.archivada),
+        my_role=row.rol,
+        members_count=int(row.total_miembros),
+        is_discoverable=bool(row.es_descubrible),
+        description=row.descripcion,
+    )
+
+
 class ConversationRepository:
     """Acceso a `conversaciones`, `miembros_conversacion` y `mensajes`."""
 
@@ -157,28 +178,69 @@ class ConversationRepository:
             rows = (
                 await session.execute(
                     _LIST_CONVERSATIONS_SQL,
-                    {"actor_id": actor, "include_hidden": include_hidden},
+                    {
+                        "actor_id": actor,
+                        "include_hidden": include_hidden,
+                        "conversation_id": None,
+                    },
                 )
             ).all()
-        items = [
-            ConversationSummary(
-                id=row.id,
-                type=row.tipo,
-                name=row.nombre or "Usuario",
-                avatar_url=row.ruta_avatar,
-                initials=_initials(row.nombre or "Usuario"),
-                last_message_at=row.ultimo_mensaje_en,
-                last_message_preview=_preview(row),
-                unread_count=int(row.no_leidos),
-                is_archived=bool(row.archivada),
-                my_role=row.rol,
-                members_count=int(row.total_miembros),
-                is_discoverable=bool(row.es_descubrible),
-                description=row.descripcion,
-            )
-            for row in rows
-        ]
+        items = [_summary(row) for row in rows]
         return ConversationList(items=items, total_unread=sum(item.unread_count for item in items))
+
+    async def get_summary(self, actor_id: str, conversation_id: str) -> ConversationSummary | None:
+        """Resumen de una conversación visible para el actor (ingest Realtime).
+
+        Devuelve `None` si la conversación no existe, el actor ya no es
+        integrante activo o la ocultó. Es la misma consulta que la bandeja,
+        así el preview y los no leídos llegan ya calculados.
+        """
+        actor = UUID(actor_id)
+        async with actor_transaction(actor) as session:
+            row = (
+                await session.execute(
+                    _LIST_CONVERSATIONS_SQL,
+                    {
+                        "actor_id": actor,
+                        "include_hidden": False,
+                        "conversation_id": UUID(conversation_id),
+                    },
+                )
+            ).first()
+        return _summary(row) if row is not None else None
+
+    async def member_display_names(
+        self, actor_id: str, conversation_id: str, user_ids: list[UUID]
+    ) -> list[str]:
+        """Nombres visibles de integrantes activos (reflejo del typing).
+
+        Solo devuelve filas de miembros activos de la conversación, así que
+        un actor malicioso no puede sondear nombres de ajenos: el indicador
+        se pinta con nombres que él mismo vería en el chat.
+        """
+        if not user_ids:
+            return []
+        async with actor_transaction(UUID(actor_id)) as session:
+            rows = (
+                await session.execute(
+                    text(
+                        """
+                        select coalesce(nullif(p.nombre_visible, ''), p.alias) as nombre
+                        from public.miembros_conversacion m
+                        join public.perfiles p on p.id = m.usuario_id
+                        where m.conversacion_id = :conversation_id
+                          and m.usuario_id = any(:user_ids)
+                          and m.salido_en is null
+                          and m.estado = 'active'
+                        """
+                    ),
+                    {
+                        "conversation_id": UUID(conversation_id),
+                        "user_ids": user_ids,
+                    },
+                )
+            ).all()
+        return [row.nombre for row in rows if row.nombre]
 
     # ------------------------------------------------------------------
     # Detalle (§7.4)
@@ -637,25 +699,15 @@ class ConversationRepository:
                 ).first()
             except IntegrityError as exc:
                 raise self._translate_integrity(exc) from None
-            rejected_other = (
-                (
-                    await session.execute(
-                        text(
-                            "update public.solicitudes_union "
-                            "set estado = 'rejected', motivo_resolucion = 'joined_other_group', "
-                            "resuelta_en = now(), resuelta_por = :actor_id, actualizado_en = now() "
-                            "where solicitante_id = :user_id and estado = 'pending' "
-                            "and conversacion_id <> :conversation_id returning id"
-                        ),
-                        {
-                            "actor_id": actor,
-                            "user_id": user,
-                            "conversation_id": conversation,
-                        },
-                    )
-                )
-                .scalars()
-                .all()
+            # Rechazo cruzado (Q166): el actor administra el grupo de destino,
+            # no el grupo solicitado; la transición la ejecuta la función
+            # SECURITY DEFINER de `0016_social_cron` (authorization-matrix §6.5).
+            await session.execute(
+                text(
+                    "select app.resolve_pending_request_after_joining_other_group("
+                    ":user_id, :conversation_id)"
+                ),
+                {"user_id": user, "conversation_id": conversation},
             )
             full = (
                 await session.execute(
@@ -694,7 +746,7 @@ class ConversationRepository:
             user_id=user,
             role="member",
             joined_at=inserted.unido_en,
-            resolved_requests=[str(i) for i in (*accepted, *rejected_other, *rejected_full)],
+            resolved_requests=[str(i) for i in (*accepted, *rejected_full)],
         )
 
     async def remove_member(self, actor_id: str, conversation_id: str, user_id: str) -> None:
@@ -753,13 +805,6 @@ class ConversationRepository:
             ).first()
             if membership is None:
                 raise NotFoundError("No perteneces a esta conversación.")
-            await session.execute(
-                text(
-                    "update public.miembros_conversacion "
-                    "set salido_en = now(), estado = 'left' where id = :membership_id"
-                ),
-                {"membership_id": membership.id},
-            )
             archived = False
             new_admin_id: UUID | None = None
             if membership.rol == "admin":
@@ -767,31 +812,28 @@ class ConversationRepository:
                     await session.execute(
                         text(
                             "select usuario_id from public.miembros_conversacion "
-                            "where conversacion_id = :conversation_id and salido_en is null "
+                            "where conversacion_id = :conversation_id "
+                            "and usuario_id <> :actor_id and salido_en is null "
                             "order by unido_en, id limit 1"
                         ),
-                        {"conversation_id": conversation},
+                        {"conversation_id": conversation, "actor_id": actor},
                     )
                 ).first()
-                if successor is not None:
-                    new_admin_id = successor.usuario_id
-                    await session.execute(
-                        text(
-                            "update public.miembros_conversacion set rol = 'admin' "
-                            "where conversacion_id = :conversation_id and usuario_id = :user_id "
-                            "and salido_en is null"
-                        ),
-                        {"conversation_id": conversation, "user_id": new_admin_id},
-                    )
-                else:
+                if successor is None:
+                    # Archivar antes de cerrar la última membresía: así la política
+                    # `conversaciones_update_admin` sigue validando al actor y el
+                    # trigger `trg_conversaciones_cerrar_encuestas` se ejecuta (Q63).
                     archived = True
                     await session.execute(
                         text(
                             "update public.conversaciones set archivada = true, "
-                            "archivada_en = now() where id = :conversation_id"
+                            "archivada_en = now(), administrador_id = null "
+                            "where id = :conversation_id"
                         ),
                         {"conversation_id": conversation},
                     )
+                else:
+                    new_admin_id = successor.usuario_id
             await self._insert_system_message(
                 session,
                 conversation,
@@ -801,6 +843,22 @@ class ConversationRepository:
                     "nuevo_admin_id": str(new_admin_id) if new_admin_id else None,
                 },
             )
+            await session.execute(
+                text(
+                    "update public.miembros_conversacion "
+                    "set salido_en = now(), estado = 'left' where id = :membership_id"
+                ),
+                {"membership_id": membership.id},
+            )
+            if new_admin_id is not None:
+                await session.execute(
+                    text(
+                        "update public.miembros_conversacion set rol = 'admin' "
+                        "where conversacion_id = :conversation_id and usuario_id = :user_id "
+                        "and salido_en is null"
+                    ),
+                    {"conversation_id": conversation, "user_id": new_admin_id},
+                )
             if mode == "hide":
                 await self._upsert_preference(session, conversation, actor, True)
         return LeaveResponse(archived=archived, new_admin_id=new_admin_id)
@@ -819,6 +877,121 @@ class ConversationRepository:
             if belongs is None:
                 raise NotFoundError("No perteneces a esta conversación.")
             await self._upsert_preference(session, conversation, actor, hidden)
+
+    async def set_discoverability(
+        self,
+        actor_id: str,
+        conversation_id: str,
+        *,
+        is_discoverable: bool,
+        description: str | None,
+        interest_ids: list[str] | None,
+    ) -> ConversationDetail:
+        """Publica o retira un grupo de Descubrir (§16.6, Q131, Q134, Q142).
+
+        Solo el administrador activo. Al publicar exige descripción de 10–300
+        caracteres y 1–5 intereses activos del catálogo; el bloqueo de la fila
+        (`for update`) serializa la validación del rango con la escritura, igual
+        que el límite de diez intereses personales. Al despublicar se conservan
+        las membresías y se rechazan las solicitudes pendientes con motivo
+        `group_private`; el trigger `trg_solicitudes_notificar_resolucion` avisa
+        a cada solicitante (Q137, Q143, Q175).
+        """
+        actor = UUID(actor_id)
+        conversation = UUID(conversation_id)
+        async with actor_transaction(actor) as session:
+            await self._require_group_admin(session, conversation, actor)
+            previous = (
+                await session.execute(
+                    text(
+                        "select es_descubrible from public.conversaciones where id = :id for update"
+                    ),
+                    {"id": conversation},
+                )
+            ).scalar_one()
+
+            if is_discoverable:
+                clean_description = " ".join((description or "").split())
+                if not 10 <= len(clean_description) <= 300:
+                    raise DomainError(
+                        ErrorCode.INVALID_DISCOVERY_PROFILE,
+                        "La descripción debe tener entre 10 y 300 caracteres.",
+                        status_code=422,
+                    )
+                selected = list(dict.fromkeys(interest_ids or []))
+                if not 1 <= len(selected) <= 5:
+                    raise DomainError(
+                        ErrorCode.INVALID_DISCOVERY_PROFILE,
+                        "Elige entre 1 y 5 intereses para publicar el grupo.",
+                        status_code=422,
+                    )
+                valid = {
+                    str(row[0])
+                    for row in (
+                        await session.execute(
+                            text(
+                                "select i.id from public.intereses i"
+                                " join public.categorias_interes c on c.id = i.categoria_id"
+                                " where i.id = any(:ids) and i.activo = true and c.activa = true"
+                            ),
+                            {"ids": selected},
+                        )
+                    ).all()
+                }
+                if len(valid) != len(selected):
+                    raise DomainError(
+                        ErrorCode.INVALID_DISCOVERY_PROFILE,
+                        "Uno de los intereses seleccionados no está disponible.",
+                        status_code=422,
+                    )
+                await session.execute(
+                    text(
+                        "update public.conversaciones set descripcion = :descripcion,"
+                        " es_descubrible = true where id = :id"
+                    ),
+                    {"descripcion": clean_description, "id": conversation},
+                )
+                await session.execute(
+                    text("delete from public.intereses_conversacion where conversacion_id = :id"),
+                    {"id": conversation},
+                )
+                for interest_id in selected:
+                    await session.execute(
+                        text(
+                            "insert into public.intereses_conversacion"
+                            " (conversacion_id, interes_id) values (:id, :interes_id)"
+                        ),
+                        {"id": conversation, "interes_id": interest_id},
+                    )
+                audit_action = "grupo_publicado"
+            else:
+                await session.execute(
+                    text("update public.conversaciones set es_descubrible = false where id = :id"),
+                    {"id": conversation},
+                )
+                await session.execute(
+                    text(
+                        "update public.solicitudes_union"
+                        " set estado = 'rejected', motivo_resolucion = 'group_private',"
+                        " resuelta_en = now(), resuelta_por = :actor_id, actualizado_en = now()"
+                        " where conversacion_id = :id and estado = 'pending'"
+                    ),
+                    {"id": conversation, "actor_id": actor},
+                )
+                audit_action = "grupo_despublicado"
+
+            await _insert_audit(
+                session,
+                accion=audit_action,
+                tipo_entidad="conversaciones",
+                entidad_id=conversation,
+                conversacion_id=conversation,
+                antes={"es_descubrible": bool(previous)},
+                despues={"es_descubrible": is_discoverable},
+            )
+            detail = await self._load_detail(session, actor, conversation)
+        assert detail is not None
+        return detail
 
     # ------------------------------------------------------------------
     # Comunes

@@ -110,7 +110,7 @@ Chatly/
 │   │   │   ├── storage.py         # upload, signed URL, delete
 │   │   │   └── realtime.py        # definición de topics; publica vía app.publish_social_event
 │   │   └── smtp/                  # comprobación de configuración Brevo (solo lectura)
-│   ├── repositories/              # consultas SQL; sin reglas de negocio
+│   ├── repositories/              # consultas SQL y reglas de dominio (incluye PollRepository)
 │   ├── schemas/                   # DTOs Pydantic de entrada/salida
 │   └── services/
 │       ├── auth_service.py
@@ -119,8 +119,7 @@ Chatly/
 │       ├── discovery_service.py
 │       ├── join_request_service.py
 │       ├── conversation_service.py
-│       ├── message_service.py
-│       └── poll_service.py
+│       └── message_service.py
 ├── state/                         # estados Reflex: sesión, chats, grupos, Descubrir
 ├── pages/                         # una función por ruta
 ├── components/                    # UI reutilizable
