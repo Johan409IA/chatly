@@ -12,7 +12,7 @@ Memoria del proyecto entre sesiones de agente. Máximo ~50 líneas.
 - **El router puede existir y no estar montado (repescado)**: `routes/realtime.py` existía sin `include_router` ni `bind_app`; montado en este PR. Verificar ambos al añadir rutas/push de estado.
 - **Iteración 7 (2026-12-01, fusionada en develop)**: Encuestas y votaciones (0009_encuestas, PollRepository, poll_card). E2E UI/multi-sesión diferido por Johan.
 - **Fix dev server `jsxDEV is not a function`**: `rxconfig.py` fuerza `NODE_ENV=development` en modo dev. `reflex export` en Windows exige `PYTHONIOENCODING=utf-8`.
-- Iteraciones 1–8 completadas (`alembic_version = 0016_social_cron`); pendiente commit/PR/deploy de Iteración 8.
+- Iteraciones 1–8 completadas (`alembic_version = 0016_social_cron`). Iteración 8 fusionada a `develop` y `main` y **desplegada en Render el 2026-12-02** (`/api/health` 200; `/api/discover/people` y `/api/profiles/{id}` existen y responden 401 sin sesión).
 - Pendientes globales: E2E multi-sesión/UI (Iteraciones 5–8), probar recuperación con correo real, datos demo (Iteración 9).
 - **Hotfix crítico (2026-11-26, PRs #20/#21)**: aviso genérico de Reflex en inglés = excepción en un event handler; buscar `[Reflex Backend Exception]` en logs de Render.
 - **Iteración 4 (PRs #18, #35, #36)**: API de mensajes §7.2.1/§8, `POST /api/messages/direct` transaccional, buscador de personas.
