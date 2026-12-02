@@ -122,6 +122,30 @@
   margin-top: 4px;
 }
 
+.chatly-profile__avatar-row {
+  align-items: center;
+}
+
+.chatly-profile__avatar-preview,
+.chatly-profile__avatar-fallback {
+  display: flex;
+  flex: 0 0 88px;
+  width: 88px;
+  height: 88px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(135, 146, 168, 0.28);
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.chatly-profile__avatar-fallback {
+  background: rgba(82, 120, 232, 0.12);
+  color: #2b4bbf;
+  font-size: 1.5rem;
+  font-weight: 700;
+}
+
 .chatly-profile__category {
   display: flex;
   flex-direction: column;

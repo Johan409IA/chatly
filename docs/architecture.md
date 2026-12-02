@@ -107,7 +107,7 @@ Chatly/
 │   ├── integrations/
 │   │   ├── supabase/
 │   │   │   ├── auth.py            # httpx contra Supabase Auth
-│   │   │   ├── storage.py         # upload, signed URL, delete
+│   │   │   ├── storage.py         # HEAD de objetos y URLs firmadas con caché
 │   │   │   └── realtime.py        # definición de topics; publica vía app.publish_social_event
 │   │   └── smtp/                  # comprobación de configuración Brevo (solo lectura)
 │   ├── repositories/              # consultas SQL y reglas de dominio (incluye PollRepository)
@@ -156,17 +156,17 @@ Reglas duras:
 
 ### Responsabilidad por módulo
 
-| Módulo | Responsable | Qué hace | Qué no hace |
-|---|---|---|---|
-| `pages/` | Reflex | Composición de pantallas, guardas y estados vacío/carga/error | Reglas de negocio |
-| `state/` | Reflex | Mantiene DTOs, invoca servicios y aplica cambios autorizados de Realtime | SQL, llamadas HTTP directas |
-| `api/routes/` | FastAPI | Contratos HTTP, autenticación, traducción de errores | Reglas de dominio |
-| `services/` | Python | Reglas Q1–Q179, autorización funcional, transacciones y auditoría | Serialización HTTP |
-| `repositories/` | SQLAlchemy | Consultas, filtros de borrado lógico y paginación por cursor | Permisos o decisiones de negocio |
-| `database/` | SQLAlchemy | Modelos, engine, sesión y contexto RLS | Lógica de presentación |
-| `integrations/` | Python | Supabase Auth/Storage y publicación controlada de Broadcast | Reglas del dominio |
-| `pg_cron` (Supabase) | Job programado | Ejecuta la expiración acotada de solicitudes vencidas | Operaciones generales de administración |
-| `assets/js/` | JavaScript | Postgres Changes, Presence, Broadcast, PWA e ingest | Reglas de negocio o autorización final |
+| Módulo               | Responsable    | Qué hace                                                                 | Qué no hace                             |
+| -------------------- | -------------- | ------------------------------------------------------------------------ | --------------------------------------- |
+| `pages/`             | Reflex         | Composición de pantallas, guardas y estados vacío/carga/error            | Reglas de negocio                       |
+| `state/`             | Reflex         | Mantiene DTOs, invoca servicios y aplica cambios autorizados de Realtime | SQL, llamadas HTTP directas             |
+| `api/routes/`        | FastAPI        | Contratos HTTP, autenticación, traducción de errores                     | Reglas de dominio                       |
+| `services/`          | Python         | Reglas Q1–Q179, autorización funcional, transacciones y auditoría        | Serialización HTTP                      |
+| `repositories/`      | SQLAlchemy     | Consultas, filtros de borrado lógico y paginación por cursor             | Permisos o decisiones de negocio        |
+| `database/`          | SQLAlchemy     | Modelos, engine, sesión y contexto RLS                                   | Lógica de presentación                  |
+| `integrations/`      | Python         | Supabase Auth/Storage y publicación controlada de Broadcast              | Reglas del dominio                      |
+| `pg_cron` (Supabase) | Job programado | Ejecuta la expiración acotada de solicitudes vencidas                    | Operaciones generales de administración |
+| `assets/js/`         | JavaScript     | Postgres Changes, Presence, Broadcast, PWA e ingest                      | Reglas de negocio o autorización final  |
 
 ### Convención de nombres y mapeo
 
@@ -234,13 +234,13 @@ Los Broadcast no contienen correos, mensajes, listas de integrantes ni intereses
 
 ### 5.1 Responsabilidades
 
-| Pieza | Responsable |
-|---|---|
-| Registro, login, refresh, recuperación y confirmación | Supabase Auth |
-| Envío de correos | Brevo SMTP configurado en Supabase Auth |
-| Verificación de JWT | Backend Python (PyJWT + JWKS) |
-| Sesión de UI y guardas de ruta | Reflex |
-| Token para Realtime | `supabase-js` en el navegador, en memoria |
+| Pieza                                                  | Responsable                                                    |
+| ------------------------------------------------------ | -------------------------------------------------------------- |
+| Registro, login, refresh, recuperación y confirmación  | Supabase Auth                                                  |
+| Envío de correos                                       | Brevo SMTP configurado en Supabase Auth                        |
+| Verificación de JWT                                    | Backend Python (PyJWT + JWKS)                                  |
+| Sesión de UI y guardas de ruta                         | Reflex                                                         |
+| Token para Realtime                                    | `supabase-js` en el navegador, en memoria                      |
 | Estado de confirmación para autorización de aplicación | `perfiles.correo_verificado_en`, sincronizado con `auth.users` |
 
 ### 5.2 Verificación del JWT
@@ -276,6 +276,7 @@ Los Broadcast no contienen correos, mensajes, listas de integrantes ni intereses
 - **Brevo SMTP Free:** la documentación del proyecto ha considerado una cuota de 300 envíos por día. Debe comprobarse de nuevo antes de la demo; no se asume que la cuota siga vigente. Durante la V1 se reserva para Auth.
 - **Supabase Auth:** conserva límites propios para endpoints de autenticación, independientes del límite SMTP.
 - **Límites de la aplicación:** reenvío de verificación y recuperación de contraseña limitados a 3 solicitudes cada 15 minutos por IP + correo, según la sección 14 del contrato de API; responde `429 rate_limited` con `Retry-After`.
+- **Estado de la Iteración 9 (2026-12-02):** Brevo sigue configurado en Supabase Auth según la Iteración 2, pero en esta tarea no se enviaron correos externos. La cuota de 300 envíos/día continúa sin verificar; la alternativa de proveedor queda pendiente de decisión y no debe suponerse compatible sin probarla.
 
 **Procedimiento de reenvío:**
 
@@ -334,10 +335,10 @@ as $$
 $$;
 ```
 
-  - `auth.uid()` funciona cuando el navegador se conecta a Supabase Realtime con su JWT.
-  - `app.current_user_id` funciona en la conexión directa de SQLAlchemy.
-  - La función es `SECURITY DEFINER` propiedad del rol de migraciones, con `EXECUTE` revocado de `PUBLIC` y concedido solo a `authenticated` y `chatly_app`. Así el rol de aplicación no necesita heredar `authenticated` ni recibir privilegios sobre el esquema `auth`.
-  - Las políticas compartidas utilizan esta identidad; las tablas sociales de acceso exclusivo del backend se limitan además por grants y reglas de servicio.
+- `auth.uid()` funciona cuando el navegador se conecta a Supabase Realtime con su JWT.
+- `app.current_user_id` funciona en la conexión directa de SQLAlchemy.
+- La función es `SECURITY DEFINER` propiedad del rol de migraciones, con `EXECUTE` revocado de `PUBLIC` y concedido solo a `authenticated` y `chatly_app`. Así el rol de aplicación no necesita heredar `authenticated` ni recibir privilegios sobre el esquema `auth`.
+- Las políticas compartidas utilizan esta identidad; las tablas sociales de acceso exclusivo del backend se limitan además por grants y reglas de servicio.
 
 - Las políticas deben ser válidas en ambos contextos. No se asumen claims de `auth.jwt()` que no existan en la conexión directa.
 - Prueba obligatoria: dos peticiones consecutivas con usuarios distintos no comparten contexto (iteración 1).
@@ -346,31 +347,31 @@ $$;
 
 La matriz de autorización propone funciones de alcance mínimo que deben existir en la migración social/RLS antes de habilitar todos los flujos:
 
-| Función | Responsabilidad | Estado documental |
-|---|---|---|
-| `app.group_has_capacity(uuid)` | Comprueba disponibilidad de plazas sin exponer integrantes | Propuesta; incorporar y probar en la migración social |
-| `app.discoverable_group_member_count(uuid)` | Devuelve únicamente el total de integrantes de un grupo descubrible | Propuesta; incorporar y probar en la migración social |
-| `app.shared_interests_for_join_request(uuid)` | Devuelve solo la intersección de intereses autorizada para evaluar una solicitud pendiente | Propuesta; incorporar y probar en la migración social |
-| `app.resolve_pending_request_after_joining_other_group(uuid, uuid)` | Resuelve la solicitud pendiente cuando el usuario se incorpora a otro grupo | Propuesta; restringir a `chatly_app` |
-| `app.expire_pending_join_requests()` | Marca como expiradas solo las solicitudes vencidas, registra auditoría y publica `join_request.resolved` | Propuesta; restringir a `chatly_app`; la ejecuta `pg_cron` cada 15 minutos |
-| `app.publish_social_event(event text, target_user_id uuid, payload jsonb)` | Publica un Broadcast social validando el evento y el destinatario; construye el topic | Propuesta; `SECURITY DEFINER` propiedad del rol de migraciones; solo `chatly_app` |
+| Función                                                                    | Responsabilidad                                                                                          | Estado documental                                                                 |
+| -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `app.group_has_capacity(uuid)`                                             | Comprueba disponibilidad de plazas sin exponer integrantes                                               | Propuesta; incorporar y probar en la migración social                             |
+| `app.discoverable_group_member_count(uuid)`                                | Devuelve únicamente el total de integrantes de un grupo descubrible                                      | Propuesta; incorporar y probar en la migración social                             |
+| `app.shared_interests_for_join_request(uuid)`                              | Devuelve solo la intersección de intereses autorizada para evaluar una solicitud pendiente               | Propuesta; incorporar y probar en la migración social                             |
+| `app.resolve_pending_request_after_joining_other_group(uuid, uuid)`        | Resuelve la solicitud pendiente cuando el usuario se incorpora a otro grupo                              | Propuesta; restringir a `chatly_app`                                              |
+| `app.expire_pending_join_requests()`                                       | Marca como expiradas solo las solicitudes vencidas, registra auditoría y publica `join_request.resolved` | Propuesta; restringir a `chatly_app`; la ejecuta `pg_cron` cada 15 minutos        |
+| `app.publish_social_event(event text, target_user_id uuid, payload jsonb)` | Publica un Broadcast social validando el evento y el destinatario; construye el topic                    | Propuesta; `SECURITY DEFINER` propiedad del rol de migraciones; solo `chatly_app` |
 
 Estas funciones no deben transformarse en una vía general de administración. La función de expiración no acepta IDs ni estados elegidos por el usuario y solo puede modificar solicitudes `pending` cuyo vencimiento ya ocurrió. El wrapper de Broadcast solo acepta los eventos de la lista blanca y un `user_id` destinatario válido; no acepta un topic arbitrario.
 
 ### 6.4 Qué protege cada barrera
 
-| Riesgo | Servicio | RLS / PostgreSQL |
-|---|---|---|
-| Leer conversación ajena | Devuelve `404` si no es visible | Bloquea filas no autorizadas |
-| Leer mensajes de un periodo sin membresía | Comprueba periodos históricos | La política restringe las filas al periodo permitido |
-| Escribir tras expulsión o salida | Devuelve `403` | Bloquea `insert`/`update` no permitido |
-| Editar mensaje ajeno | Comprueba autoría y plazo/regla | Bloquea `update` ajeno |
-| Votar dos veces | Devuelve conflicto | Índice/restricción única |
-| Leer correo de otra persona | Evita exponerlo en DTOs | `contactos_usuario` sin política de lectura para el usuario |
-| Enumerar integrantes de un grupo descubrible | Devuelve solo el agregado permitido | No concede acceso a la lista completa |
-| Leer intereses de perfil privado | Aplica visibilidad/contexto | Restringe tablas sociales y vistas |
-| Modificar estado de solicitud arbitrariamente | Valida la transición | Grants por columna y funciones SQL restringidas |
-| Falsificar una auditoría | Servicio/control de operación | Tabla sin permisos generales de modificación |
+| Riesgo                                        | Servicio                            | RLS / PostgreSQL                                            |
+| --------------------------------------------- | ----------------------------------- | ----------------------------------------------------------- |
+| Leer conversación ajena                       | Devuelve `404` si no es visible     | Bloquea filas no autorizadas                                |
+| Leer mensajes de un periodo sin membresía     | Comprueba periodos históricos       | La política restringe las filas al periodo permitido        |
+| Escribir tras expulsión o salida              | Devuelve `403`                      | Bloquea `insert`/`update` no permitido                      |
+| Editar mensaje ajeno                          | Comprueba autoría y plazo/regla     | Bloquea `update` ajeno                                      |
+| Votar dos veces                               | Devuelve conflicto                  | Índice/restricción única                                    |
+| Leer correo de otra persona                   | Evita exponerlo en DTOs             | `contactos_usuario` sin política de lectura para el usuario |
+| Enumerar integrantes de un grupo descubrible  | Devuelve solo el agregado permitido | No concede acceso a la lista completa                       |
+| Leer intereses de perfil privado              | Aplica visibilidad/contexto         | Restringe tablas sociales y vistas                          |
+| Modificar estado de solicitud arbitrariamente | Valida la transición                | Grants por columna y funciones SQL restringidas             |
+| Falsificar una auditoría                      | Servicio/control de operación       | Tabla sin permisos generales de modificación                |
 
 ### 6.5 Privacidad social aplicada por servicio
 
@@ -386,12 +387,12 @@ Estas funciones no deben transformarse en una vía general de administración. L
 
 ### 7.1 Modelo de topics
 
-| Topic | Mecanismo | Uso | Autorización principal |
-|---|---|---|---|
-| `conversation:<uuid>` | Postgres Changes + Broadcast | Cambios persistidos de chat y `typing` | Miembro activo verificado; clientes solo publican `typing` |
-| `presence:user:<uuid>` | Presence | Sesiones online por usuario, aunque no tenga un chat abierto | Propietario; otros usuarios verificados si el perfil objetivo es público |
-| `notifications:user:<uuid>` | Broadcast | Solicitudes recibidas/resueltas y revocación de acceso | Solo el propietario puede suscribirse; publica el backend |
-| `discover:global` | Broadcast | Invalidar perfiles o grupos que dejan de ser visibles | Usuarios autenticados y verificados; publica el backend |
+| Topic                       | Mecanismo                    | Uso                                                          | Autorización principal                                                   |
+| --------------------------- | ---------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------ |
+| `conversation:<uuid>`       | Postgres Changes + Broadcast | Cambios persistidos de chat y `typing`                       | Miembro activo verificado; clientes solo publican `typing`               |
+| `presence:user:<uuid>`      | Presence                     | Sesiones online por usuario, aunque no tenga un chat abierto | Propietario; otros usuarios verificados si el perfil objetivo es público |
+| `notifications:user:<uuid>` | Broadcast                    | Solicitudes recibidas/resueltas y revocación de acceso       | Solo el propietario puede suscribirse; publica el backend                |
+| `discover:global`           | Broadcast                    | Invalidar perfiles o grupos que dejan de ser visibles        | Usuarios autenticados y verificados; publica el backend                  |
 
 Los topics son privados. Realtime Authorization se aplica mediante RLS sobre `realtime.messages`; Postgres Changes también queda limitado por las políticas `SELECT` de las tablas fuente.
 
@@ -458,13 +459,13 @@ al cerrar sesión
 
 Los eventos siguientes son Broadcast emitidos por `app.publish_social_event(...)` dentro de la transacción de la operación; Realtime los entrega después del commit:
 
-| Evento | Destinatario/topic | Acción de UI |
-|---|---|---|
-| `join_request.created` | Administrador actual en `notifications:user:<admin_id>` | Mostrar aviso y volver a consultar la cola pendiente del grupo |
-| `join_request.resolved` | Solicitante en `notifications:user:<requester_id>` | Mostrar estado comunicado por el evento |
-| `conversation.access_revoked` | Usuario expulsado en `notifications:user:<user_id>` | Desuscribir la conversación y retirar datos no autorizados |
-| `discover.person_hidden` | Suscriptores de `discover:global` | Retirar la tarjeta de esa persona |
-| `discover.group_unpublished` | Suscriptores de `discover:global` | Retirar el grupo de resultados y cerrar/inutilizar su detalle |
+| Evento                        | Destinatario/topic                                      | Acción de UI                                                   |
+| ----------------------------- | ------------------------------------------------------- | -------------------------------------------------------------- |
+| `join_request.created`        | Administrador actual en `notifications:user:<admin_id>` | Mostrar aviso y volver a consultar la cola pendiente del grupo |
+| `join_request.resolved`       | Solicitante en `notifications:user:<requester_id>`      | Mostrar estado comunicado por el evento                        |
+| `conversation.access_revoked` | Usuario expulsado en `notifications:user:<user_id>`     | Desuscribir la conversación y retirar datos no autorizados     |
+| `discover.person_hidden`      | Suscriptores de `discover:global`                       | Retirar la tarjeta de esa persona                              |
+| `discover.group_unpublished`  | Suscriptores de `discover:global`                       | Retirar el grupo de resultados y cerrar/inutilizar su detalle  |
 
 - Los payloads contienen identificadores, estado/motivo cuando corresponda y marca temporal; no incluyen correo, mensajes, listas de integrantes ni intereses completos.
 - No existe tabla de notificaciones ni bandeja histórica. Los avisos son efímeros; una desconexión puede hacer que se pierdan.
@@ -532,13 +533,13 @@ No se implementan amistades, seguidores/seguidos, solicitudes de contacto, solic
 
 ### 9.1 Alcance
 
-| Dato | Ubicación | Límite |
-|---|---|---|
-| Lista de conversaciones | IndexedDB | Lista disponible para consulta offline |
-| Mensajes por conversación | IndexedDB | Últimos 50 |
-| Borradores | IndexedDB | Por conversación |
-| Outbox de texto | IndexedDB | Sin límite definido en V1; controlar errores y reintentos |
-| Datos de Descubrir y solicitudes | No se consideran datos offline de autoridad | Se revalidan online mediante API |
+| Dato                             | Ubicación                                   | Límite                                                    |
+| -------------------------------- | ------------------------------------------- | --------------------------------------------------------- |
+| Lista de conversaciones          | IndexedDB                                   | Lista disponible para consulta offline                    |
+| Mensajes por conversación        | IndexedDB                                   | Últimos 50                                                |
+| Borradores                       | IndexedDB                                   | Por conversación                                          |
+| Outbox de texto                  | IndexedDB                                   | Sin límite definido en V1; controlar errores y reintentos |
+| Datos de Descubrir y solicitudes | No se consideran datos offline de autoridad | Se revalidan online mediante API                          |
 
 ### 9.2 Flujo offline
 
@@ -583,15 +584,15 @@ No se implementan amistades, seguidores/seguidos, solicitudes de contacto, solic
 
 ## 12. Pruebas por capa
 
-| Capa | Herramienta | Qué se prueba |
-|---|---|---|
-| Servicios | pytest + Supabase PostgreSQL | Reglas de perfiles, grupos, membresías, solicitudes, encuestas y permisos |
-| Repositorios | pytest + DB | Consultas, paginación por cursor, filtros de borrado lógico y periodos de membresía |
-| RLS | pytest + sesión `chatly_app` | Aislamiento entre usuarios y contextos transaccionales |
-| API | httpx + ASGI | Contratos, autenticación, errores, Descubrir y solicitudes |
-| Realtime | Navegador/múltiples sesiones | Suscripción, Broadcast, Presence, duplicados, orden y revocación |
-| Offline | Playwright o manual guiado | Cache, outbox, reconexión e idempotencia |
-| UI | pytest + smoke | Rutas protegidas, estados vacío/carga/error y tarjetas sociales |
+| Capa         | Herramienta                  | Qué se prueba                                                                       |
+| ------------ | ---------------------------- | ----------------------------------------------------------------------------------- |
+| Servicios    | pytest + Supabase PostgreSQL | Reglas de perfiles, grupos, membresías, solicitudes, encuestas y permisos           |
+| Repositorios | pytest + DB                  | Consultas, paginación por cursor, filtros de borrado lógico y periodos de membresía |
+| RLS          | pytest + sesión `chatly_app` | Aislamiento entre usuarios y contextos transaccionales                              |
+| API          | httpx + ASGI                 | Contratos, autenticación, errores, Descubrir y solicitudes                          |
+| Realtime     | Navegador/múltiples sesiones | Suscripción, Broadcast, Presence, duplicados, orden y revocación                    |
+| Offline      | Playwright o manual guiado   | Cache, outbox, reconexión e idempotencia                                            |
+| UI           | pytest + smoke               | Rutas protegidas, estados vacío/carga/error y tarjetas sociales                     |
 
 La suite por defecto no depende de red. Los tests que requieren Supabase se marcan explícitamente y se omiten con un mensaje claro cuando faltan credenciales o conexión.
 
@@ -652,28 +653,29 @@ Psycopg 3 async falla con el `ProactorEventLoop` por defecto de Windows. Tanto `
 - **Brevo:** SMTP configurado en Supabase Auth y probado con correos reales antes de la demo.
 - **Dominio:** URL gratuita `*.onrender.com`; `SUPABASE_URL` debe aceptar esa URL en Redirect URLs.
 - **Arranque en frío:** Render Free puede suspender el servicio sin tráfico; se ensaya antes de la presentación y se documenta la demora observada.
-- **Semilla demo:** script idempotente con cinco cuentas verificadas y contenido; no se guardan contraseñas reales en el repositorio.
+- **Semilla demo:** `scripts/seed_demo.py` reconcilia diez cuentas verificadas (cinco principales y cinco de relleno) y su contenido sin resetear contraseñas existentes. Si genera una contraseña, la conserva en `scripts/.demo_credentials.txt`, ignorado por Git. El seed está implementado pero no se ha ejecutado contra Supabase.
 - **Expiración de solicitudes:** `pg_cron` (extensión disponible en Supabase; `1.6.4`) ejecuta `app.expire_pending_join_requests()` cada 15 minutos como `chatly_app`. La función solo expira solicitudes vencidas, registra auditoría y publica el aviso; no permite modificar solicitudes arbitrarias. Habilitar la extensión y programar el job en la migración `0014_social_cron`; no depende de Render ni de un scheduler externo.
 - **Publicación Realtime:** los eventos sociales se insertan en `realtime.messages` mediante `app.publish_social_event(...)` en la misma transacción; Realtime los entrega después del commit. No se requiere credencial de publicador en el frontend ni en el backend.
-- **Archivos:** ningún avatar, adjunto o dato persistente depende del filesystem local de Render.
+- **Archivos:** ningún avatar, adjunto o dato persistente depende del filesystem local de Render. `SUPABASE_SERVICE_ROLE_KEY` solo existe en backend/seed: el navegador carga con el JWT del usuario; el backend usa la clave privilegiada para validar objetos y emitir URLs firmadas de 10 minutos. No configurar esa clave en variables frontend ni en el bundle.
+- **Storage de avatares:** `Chatly/backend/integrations/supabase/storage.py` valida metadatos con HEAD, firma URLs de lectura y las cachea 9 minutos. La revisión `0012_storage` debe aplicarse de forma controlada después de `0016_social_cron`; sigue pendiente de confirmación.
 
 ---
 
 ## 14. Riesgos técnicos y validaciones tempranas
 
-| Riesgo | Impacto | Validación | Iteración/área |
-|---|---|---|---|
-| Cookie de sesión no llega a eventos Reflex | Alto | Prueba con proxy en desarrollo y en Render; probar también refresh | 2 |
-| RLS con contexto por transacción y pool | Alto | Test de dos usuarios consecutivos y fuga de contexto | 1 |
-| Puente JS → `app.modify_state` | Alto | Prototipo de un mensaje que aparece sin recargar en dos navegadores | 6 |
-| Autorización de Presence/Broadcast cacheada | Alto | Expulsión con canal abierto y cliente que no coopera | 6 |
-| Publicador de Broadcast del backend | Alto | Validar el wrapper `SECURITY DEFINER`, el evento permitido, el destinatario y la publicación tras el commit | 6/8 |
-| Funciones SQL sociales aún pendientes | Alto | Incorporar funciones, grants, RLS y tests negativos antes de activar Descubrir | 8 |
-| Expiración automática de solicitudes | Alto | Probar el job de `pg_cron`, la función restringida y la entrega del evento vía `app.publish_social_event` | 8/12 |
-| Reread por evento Realtime | Medio | Medición con cinco sesiones | 6 |
-| Service Worker y manifest en Reflex | Medio/alto | Instalación, scope y cache del shell en desarrollo | 10 |
-| Esquemas expuestos de Supabase y grants `SELECT` | Alto | Confirmar que los grants necesarios para Postgres Changes no abran la Data API más de lo previsto | 1/6 |
-| Confusión `Chatly/` vs `src/chatly/` | Bajo | Documentar que la app ejecutable vive en `Chatly/` | 0 |
+| Riesgo                                           | Impacto    | Validación                                                                                                  | Iteración/área |
+| ------------------------------------------------ | ---------- | ----------------------------------------------------------------------------------------------------------- | -------------- |
+| Cookie de sesión no llega a eventos Reflex       | Alto       | Prueba con proxy en desarrollo y en Render; probar también refresh                                          | 2              |
+| RLS con contexto por transacción y pool          | Alto       | Test de dos usuarios consecutivos y fuga de contexto                                                        | 1              |
+| Puente JS → `app.modify_state`                   | Alto       | Prototipo de un mensaje que aparece sin recargar en dos navegadores                                         | 6              |
+| Autorización de Presence/Broadcast cacheada      | Alto       | Expulsión con canal abierto y cliente que no coopera                                                        | 6              |
+| Publicador de Broadcast del backend              | Alto       | Validar el wrapper `SECURITY DEFINER`, el evento permitido, el destinatario y la publicación tras el commit | 6/8            |
+| Funciones SQL sociales aún pendientes            | Alto       | Incorporar funciones, grants, RLS y tests negativos antes de activar Descubrir                              | 8              |
+| Expiración automática de solicitudes             | Alto       | Probar el job de `pg_cron`, la función restringida y la entrega del evento vía `app.publish_social_event`   | 8/12           |
+| Reread por evento Realtime                       | Medio      | Medición con cinco sesiones                                                                                 | 6              |
+| Service Worker y manifest en Reflex              | Medio/alto | Instalación, scope y cache del shell en desarrollo                                                          | 10             |
+| Esquemas expuestos de Supabase y grants `SELECT` | Alto       | Confirmar que los grants necesarios para Postgres Changes no abran la Data API más de lo previsto           | 1/6            |
+| Confusión `Chatly/` vs `src/chatly/`             | Bajo       | Documentar que la app ejecutable vive en `Chatly/`                                                          | 0              |
 
 ---
 

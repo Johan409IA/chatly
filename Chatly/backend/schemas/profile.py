@@ -11,6 +11,7 @@ Errores:
   porque no es `ValueError`.
 """
 
+import re
 from datetime import date, datetime
 from typing import Literal
 from uuid import UUID
@@ -35,6 +36,38 @@ class InterestTagDTO(BaseModel):
     id: UUID
     name: str
     category: str
+
+
+_AVATAR_OBJECT_PATH_RE = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+    r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/"
+    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+    r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.(?:jpg|jpeg|png|webp)$",
+    re.IGNORECASE,
+)
+
+
+class AvatarUploadRequest(BaseModel):
+    """Ruta propia de Storage; la carpeta se contrasta con el JWT en la ruta."""
+
+    object_path: str = Field(min_length=1, max_length=100)
+
+    @field_validator("object_path")
+    @classmethod
+    def _validate_object_path(cls, value: str) -> str:
+        if not _AVATAR_OBJECT_PATH_RE.fullmatch(value):
+            raise DomainError(
+                ErrorCode.INVALID_AVATAR,
+                "La ruta de la fotografía no tiene el formato permitido.",
+                status_code=422,
+            )
+        return value
+
+
+class AvatarUrlResponse(BaseModel):
+    """URL temporal de lectura de una fotografía privada."""
+
+    avatar_url: str
 
 
 class ProfileMeDTO(BaseModel):

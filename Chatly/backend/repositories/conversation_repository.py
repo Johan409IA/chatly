@@ -33,6 +33,7 @@ from Chatly.backend.core.errors import (
     ValidationError,
 )
 from Chatly.backend.database.session import actor_transaction
+from Chatly.backend.integrations.supabase.storage import get_storage_client
 from Chatly.backend.repositories.audit_log import insert_audit as _insert_audit
 from Chatly.backend.schemas.chat import (
     ConversationDetail,
@@ -162,6 +163,36 @@ def _summary(row) -> ConversationSummary:
     )
 
 
+async def _resolve_summary_avatars(
+    items: list[ConversationSummary],
+) -> list[ConversationSummary]:
+    urls = await get_storage_client().resolve_avatar_urls([item.avatar_url for item in items])
+    return [
+        item.model_copy(update={"avatar_url": urls.get(item.avatar_url or "")}) for item in items
+    ]
+
+
+async def _resolve_user_avatar(user: UserSummary) -> UserSummary:
+    urls = await get_storage_client().resolve_avatar_urls([user.avatar_url])
+    return user.model_copy(update={"avatar_url": urls.get(user.avatar_url or "")})
+
+
+async def _resolve_detail_avatars(detail: ConversationDetail) -> ConversationDetail:
+    paths = [member.user.avatar_url for member in detail.members]
+    urls = await get_storage_client().resolve_avatar_urls(paths)
+    members = [
+        member.model_copy(
+            update={
+                "user": member.user.model_copy(
+                    update={"avatar_url": urls.get(member.user.avatar_url or "")}
+                )
+            }
+        )
+        for member in detail.members
+    ]
+    return detail.model_copy(update={"members": members})
+
+
 class ConversationRepository:
     """Acceso a `conversaciones`, `miembros_conversacion` y `mensajes`."""
 
@@ -185,7 +216,7 @@ class ConversationRepository:
                     },
                 )
             ).all()
-        items = [_summary(row) for row in rows]
+        items = await _resolve_summary_avatars([_summary(row) for row in rows])
         return ConversationList(items=items, total_unread=sum(item.unread_count for item in items))
 
     async def get_summary(self, actor_id: str, conversation_id: str) -> ConversationSummary | None:
@@ -207,7 +238,10 @@ class ConversationRepository:
                     },
                 )
             ).first()
-        return _summary(row) if row is not None else None
+        if row is None:
+            return None
+        items = await _resolve_summary_avatars([_summary(row)])
+        return items[0]
 
     async def member_display_names(
         self, actor_id: str, conversation_id: str, user_ids: list[UUID]
@@ -296,7 +330,7 @@ class ConversationRepository:
             detail = await self._load_detail(session, actor, conversation)
         if detail is None:
             raise NotFoundError("La conversación no existe.")
-        return detail
+        return await _resolve_detail_avatars(detail)
 
     async def _load_detail(
         self, session, actor: UUID, conversation: UUID
@@ -429,6 +463,7 @@ class ConversationRepository:
                 )
             ).first()
         if row is None:
+            recipient_dto = await _resolve_user_avatar(recipient_dto)
             return DirectConversationResponse(
                 conversation_id=None,
                 is_temporary=True,
@@ -450,6 +485,9 @@ class ConversationRepository:
             is_discoverable=False,
             description=None,
         )
+        resolved = await _resolve_summary_avatars([summary])
+        summary = resolved[0]
+        recipient_dto = recipient_dto.model_copy(update={"avatar_url": summary.avatar_url})
         return DirectConversationResponse(
             conversation_id=row.id,
             is_temporary=False,
@@ -494,6 +532,17 @@ class ConversationRepository:
         select :conversation_id, x.uid, cast(:rol as text), cast(:agregado_por as uuid)
         from unnest(cast(:user_ids as uuid[])) as x(uid)
         returning id, usuario_id, unido_en
+        """
+    )
+    # Al crear un grupo, `RETURNING` exigiría pasar la política SELECT
+    # (`has_membership`) para la fila recién insertada; el creador todavía no
+    # es miembro, así que la membresía inicial se inserta sin `RETURNING`.
+    _INSERT_MEMBERS_NO_RETURNING_SQL = text(
+        """
+        insert into public.miembros_conversacion
+            (conversacion_id, usuario_id, rol, agregado_por)
+        select :conversation_id, x.uid, cast(:rol as text), cast(:agregado_por as uuid)
+        from unnest(cast(:user_ids as uuid[])) as x(uid)
         """
     )
     _INSERT_SYSTEM_MESSAGE_SQL = text(
@@ -569,7 +618,7 @@ class ConversationRepository:
             )
             try:
                 await session.execute(
-                    self._INSERT_MEMBERS_SQL,
+                    self._INSERT_MEMBERS_NO_RETURNING_SQL,
                     {
                         "conversation_id": conversation_id,
                         "user_ids": [actor],
@@ -578,7 +627,7 @@ class ConversationRepository:
                     },
                 )
                 await session.execute(
-                    self._INSERT_MEMBERS_SQL,
+                    self._INSERT_MEMBERS_NO_RETURNING_SQL,
                     {
                         "conversation_id": conversation_id,
                         "user_ids": others,
@@ -596,7 +645,7 @@ class ConversationRepository:
             )
             detail = await self._load_detail(session, actor, conversation_id)
         assert detail is not None
-        return detail
+        return await _resolve_detail_avatars(detail)
 
     async def rename_group(
         self, actor_id: str, conversation_id: str, name: str
@@ -619,7 +668,7 @@ class ConversationRepository:
             )
             detail = await self._load_detail(session, actor, conversation)
         assert detail is not None
-        return detail
+        return await _resolve_detail_avatars(detail)
 
     async def add_member(
         self, actor_id: str, conversation_id: str, user_id: str
@@ -991,7 +1040,7 @@ class ConversationRepository:
             )
             detail = await self._load_detail(session, actor, conversation)
         assert detail is not None
-        return detail
+        return await _resolve_detail_avatars(detail)
 
     # ------------------------------------------------------------------
     # Comunes

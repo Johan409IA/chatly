@@ -41,3 +41,4 @@ Thumbs.db
 /.kilo/
 /.env
 .playwright-cli/
+scripts/.demo_credentials.txt

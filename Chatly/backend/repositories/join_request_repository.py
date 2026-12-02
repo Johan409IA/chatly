@@ -34,6 +34,7 @@ from Chatly.backend.core.errors import (
     NotFoundError,
 )
 from Chatly.backend.database.session import actor_transaction
+from Chatly.backend.integrations.supabase.storage import get_storage_client
 from Chatly.backend.repositories.audit_log import insert_audit
 from Chatly.backend.schemas.discovery import SharedInterest
 from Chatly.backend.schemas.join_requests import (
@@ -301,7 +302,19 @@ class JoinRequestRepository:
                         expires_at=row.vence_en,
                     )
                 )
-        return items
+        avatar_urls = await get_storage_client().resolve_avatar_urls(
+            [item.requester.avatar_url for item in items]
+        )
+        return [
+            item.model_copy(
+                update={
+                    "requester": item.requester.model_copy(
+                        update={"avatar_url": avatar_urls.get(item.requester.avatar_url or "")}
+                    )
+                }
+            )
+            for item in items
+        ]
 
     async def accept(
         self, actor_id: str, group_id: str, request_id: str
