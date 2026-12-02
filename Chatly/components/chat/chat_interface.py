@@ -2,6 +2,8 @@
 
 import reflex as rx
 
+from Chatly.components.discover.public_profile_panel import public_profile_panel
+from Chatly.components.groups.group_admin_panel import group_admin_panel
 from Chatly.components.polls.poll_card import poll_card, poll_composer
 from Chatly.components.realtime_bridge import realtime_bridge
 from Chatly.state.conversation_state import (
@@ -12,6 +14,7 @@ from Chatly.state.conversation_state import (
     ReactionItem,
     UserItem,
 )
+from Chatly.state.public_profile_state import PublicProfileState
 from Chatly.state.realtime_state import RealtimeState
 from Chatly.state.session_state import SessionState
 
@@ -181,6 +184,7 @@ def _navigation_rail() -> rx.Component:
         ),
         rx.vstack(
             _navigation_item("messages_square", "Chats", active=True),
+            _navigation_item("compass", "Descubrir", href="/discover"),
             _navigation_item("users_round", "Comunidades"),
             _navigation_item("users", "Amigos"),
             _navigation_item("user_round", "Perfil", href="/profile"),
@@ -944,13 +948,33 @@ def _active_conversation() -> rx.Component:
                 ),
             ),
             rx.vstack(
-                rx.text(
-                    rx.cond(
-                        ConversationState.selected_conversation_id != "",
-                        ConversationState.selected_conversation_name,
-                        ConversationState.selected_recipient_name,
+                # Perfil público desde el encabezado (§A): disponible en el
+                # chat abierto desde Descubrir/búsqueda, donde el estado
+                # conoce al destinatario.
+                rx.cond(
+                    ConversationState.selected_recipient_id != "",
+                    rx.button(
+                        rx.cond(
+                            ConversationState.selected_conversation_id != "",
+                            ConversationState.selected_conversation_name,
+                            ConversationState.selected_recipient_name,
+                        ),
+                        class_name="chatly-chat__active-name",
+                        variant="ghost",
+                        type="button",
+                        aria_label="Ver perfil público",
+                        on_click=PublicProfileState.load_profile(
+                            ConversationState.selected_recipient_id
+                        ),
                     ),
-                    class_name="chatly-chat__active-name",
+                    rx.text(
+                        rx.cond(
+                            ConversationState.selected_conversation_id != "",
+                            ConversationState.selected_conversation_name,
+                            ConversationState.selected_recipient_name,
+                        ),
+                        class_name="chatly-chat__active-name",
+                    ),
                 ),
                 rx.text(
                     rx.cond(
@@ -1149,6 +1173,7 @@ def _conversation_info() -> rx.Component:
                     ),
                     class_name="chatly-chat__info-card",
                 ),
+                group_admin_panel(),
                 class_name="chatly-chat__info-content",
                 align="center",
                 spacing="3",
@@ -1216,6 +1241,7 @@ def chat_interface() -> rx.Component:
                 _active_conversation(),
                 _empty_conversation(),
             ),
+            public_profile_panel(),
             class_name="chatly-chat__main",
         ),
         _conversation_info(),

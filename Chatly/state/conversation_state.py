@@ -1480,6 +1480,12 @@ class ConversationState(rx.State):
             names[str(user["id"])] = label
         self.member_names_by_id = names
         self._refresh_poll_voter_names()
+        # El panel del administrador (descubribilidad y solicitudes) comparte
+        # esta lectura del detalle; solo se activa en grupos (Iteración 8).
+        if str(body.get("type") or "") == "group":
+            from Chatly.state.group_admin_state import GroupAdminState
+
+            return GroupAdminState.load_panel(self.selected_conversation_id)
         return []
 
     @rx.event

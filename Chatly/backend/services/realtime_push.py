@@ -79,3 +79,62 @@ async def push_notification(user_id: str, event: str, payload: dict[str, Any]) -
         except Exception:
             logger.warning("No se pudo aplicar el aviso Realtime", exc_info=True)
     return delivered
+
+
+async def push_presence_update(user_id: str, subject_id: str, online: bool) -> int:
+    """Empuja el estado online de un tercero a las pestañas del actor (Q173)."""
+    registry = get_realtime_registry()
+    app = registry.app
+    if app is None:
+        return 0
+
+    from Chatly.state.discover_state import DiscoverState
+
+    delivered = 0
+    for token in await registry.tokens_for(user_id):
+        try:
+            async with app.modify_state(BaseStateToken(ident=token, cls=DiscoverState)) as root:
+                substate = root.get_substate(DiscoverState._get_substate_path()[1:])
+                if substate is not None:
+                    substate.apply_presence(subject_id, online)
+            delivered += 1
+        except RuntimeError:
+            logger.debug("Realtime sin namespace de eventos; se omite el push")
+            return delivered
+        except Exception:
+            logger.warning("No se pudo aplicar la presencia", exc_info=True)
+    return delivered
+
+
+async def push_discover_invalidations(
+    user_id: str, people_ids: list[str], group_ids: list[str]
+) -> int:
+    """Retira tarjetas invalidadas por `discover.*` en la pantalla Descubrir.
+
+    Los avisos `discover.person_hidden`/`discover.group_unpublished` llegan al
+    `RealtimeState`; aquí se reflejan también en `DiscoverState` para que la
+    tarjeta desaparezca sin esperar a un refresco manual (Q164/Q174).
+    """
+    if not people_ids and not group_ids:
+        return 0
+    registry = get_realtime_registry()
+    app = registry.app
+    if app is None:
+        return 0
+
+    from Chatly.state.discover_state import DiscoverState
+
+    delivered = 0
+    for token in await registry.tokens_for(user_id):
+        try:
+            async with app.modify_state(BaseStateToken(ident=token, cls=DiscoverState)) as root:
+                substate = root.get_substate(DiscoverState._get_substate_path()[1:])
+                if substate is not None:
+                    substate.apply_invalidations(people_ids, group_ids)
+            delivered += 1
+        except RuntimeError:
+            logger.debug("Realtime sin namespace de eventos; se omite el push")
+            return delivered
+        except Exception:
+            logger.warning("No se pudieron aplicar las invalidaciones", exc_info=True)
+    return delivered

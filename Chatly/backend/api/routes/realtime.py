@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse
 
 from Chatly.backend.api.deps import (
     ConversationRepositoryDep,
+    DiscoveryRepositoryDep,
     MessageRepositoryDep,
     VerifiedActor,
 )
@@ -24,12 +25,15 @@ from Chatly.backend.schemas.realtime import (
     IngestBody,
     IngestResponse,
     NotificationBody,
+    PresenceReportBody,
     RegisterBody,
     TypingReportBody,
 )
 from Chatly.backend.services.realtime_push import (
     push_conversation_update,
+    push_discover_invalidations,
     push_notification,
+    push_presence_update,
 )
 from Chatly.backend.services.realtime_registry import get_realtime_registry
 
@@ -139,6 +143,35 @@ async def notifications(actor: VerifiedActor, body: NotificationBody) -> Respons
                     "remove": True,
                 },
             )
+    elif body.event == "discover.person_hidden":
+        hidden = body.payload.get("user_id")
+        if isinstance(hidden, str) and hidden:
+            await push_discover_invalidations(actor_id, [hidden], [])
+    elif body.event == "discover.group_unpublished":
+        unpublished = body.payload.get("conversation_id")
+        if isinstance(unpublished, str) and unpublished:
+            await push_discover_invalidations(actor_id, [], [unpublished])
+    return Response(status_code=204)
+
+
+@router.post("/api/realtime/presence", status_code=204)
+async def presence_report(
+    actor: VerifiedActor,
+    body: PresenceReportBody,
+    discovery: DiscoveryRepositoryDep,
+) -> Response:
+    """Refleja el estado online de un tercero observado por Presence (Q173).
+
+    El bridge ya solo recibe canales autorizados por RLS; aquí se vuelve a
+    validar que el perfil objetivo sea público y verificado antes de empujar
+    el indicador al estado de Descubrir. Efímero: no se persiste.
+    """
+    subject_id = str(body.user_id)
+    if subject_id == str(actor.id):
+        return Response(status_code=204)
+    if not await discovery.is_presence_visible(str(actor.id), subject_id):
+        return Response(status_code=204)
+    await push_presence_update(str(actor.id), subject_id, body.online)
     return Response(status_code=204)
 
 

@@ -28,6 +28,15 @@ class Settings(BaseSettings):
     supabase_avatars_bucket: str = "avatars"
     jwt_leeway_seconds: int = 30
 
+    # Secreto para firmar los cursores opacos de Descubrir (§14, Q125). Si no
+    # se define, se deriva de forma estable de la configuración existente.
+    cursor_signing_secret: str | None = None
+
+    # Límites de frecuencia (§14): por usuario y minuto, en memoria.
+    rate_limit_discover_per_minute: int = 30
+    rate_limit_join_request_create_per_minute: int = 10
+    rate_limit_join_request_query_per_minute: int = 60
+
     # Frontend y API viven en puertos distintos en desarrollo. El navegador
     # necesita la URL absoluta del API y CORS con credenciales.
     frontend_url: str = "http://localhost:3000"

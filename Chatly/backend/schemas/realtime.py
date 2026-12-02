@@ -89,3 +89,16 @@ class TypingReportBody(BaseModel):
 
     conversation_id: UUID
     user_ids: list[UUID] = Field(default_factory=list, max_length=10)
+
+
+class PresenceReportBody(BaseModel):
+    """Reflejo del estado Presence de un tercero observado (§3.2, Q173).
+
+    El bridge se suscribe a `presence:user:<uid>` solo de perfiles públicos y
+    reporta si hay sesiones activas. El backend vuelve a validar la
+    visibilidad del perfil objetivo antes de empujar nada al estado; el
+    indicador es efímero y no se persiste.
+    """
+
+    user_id: UUID
+    online: bool
