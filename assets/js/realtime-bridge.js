@@ -130,7 +130,7 @@
     });
   }
 
-  function refreshAuth(done) {
+  function refreshAuth(done, resubscribe) {
     api("/api/auth/refresh", { method: "POST" })
       .then(function (result) {
         if (result.status !== 200 || !result.body || !result.body.access_token) {
@@ -144,10 +144,16 @@
         if (client) {
           client.realtime.setAuth(accessToken);
         }
-        subscribeBaseChannels();
-        conversationIds.forEach(subscribeConversation);
-        if (activeId) {
-          subscribeConversation(activeId);
+        // Renovar el token no debe re-suscribir todos los canales: un fallo
+        // persistente de un canal reabriría los demás en cada reintento y
+        // produciría un bucle de refresh/register. Solo la inicialización y
+        // las reconexiones explícitas vuelven a suscribir.
+        if (resubscribe !== false) {
+          subscribeBaseChannels();
+          conversationIds.forEach(subscribeConversation);
+          if (activeId) {
+            subscribeConversation(activeId);
+          }
         }
         scheduleRefresh();
         if (typeof done === "function") {
@@ -186,7 +192,7 @@
         } else {
           reject(new Error("session"));
         }
-      });
+      }, false);
     });
   }
 
@@ -238,7 +244,7 @@
       window.clearTimeout(refreshTimer);
     }
     refreshTimer = window.setTimeout(function () {
-      refreshAuth();
+      refreshAuth(undefined, false);
     }, REFRESH_INTERVAL_MS);
   }
 
@@ -260,10 +266,14 @@
       state.timer = 0;
     }
     if (state.channel) {
-      client.removeChannel(state.channel);
+      var previous = state.channel;
+      // Se anula ANTES de remover: el callback "CLOSED" del canal retirado
+      // llegaría después y dispararía scheduleReconnect en bucle.
       state.channel = null;
+      client.removeChannel(previous);
     }
     var channel = client.channel(state.topic, { config: { private: true } });
+    state.channel = channel;
 
     if (state.kind === "conversation") {
       attachConversationHandlers(channel, state.topic.slice("conversation:".length));
@@ -281,6 +291,11 @@
     }
 
     channel.subscribe(function (status) {
+      // Un canal reemplazado o eliminado a propósito ya no es state.channel;
+      // sus callbacks (p. ej. "CLOSED" al removerlo) no deben reconectar.
+      if (state.channel !== channel) {
+        return;
+      }
       if (status === "SUBSCRIBED") {
         state.backoff = 0;
         if (state.kind === "presence") {
@@ -322,7 +337,7 @@
       registerTab();
       refreshAuth(function () {
         connect(state);
-      });
+      }, false);
     }, delay);
   }
 
@@ -352,7 +367,11 @@
       window.clearTimeout(state.timer);
     }
     if (state.channel && client) {
-      client.removeChannel(state.channel);
+      var channel = state.channel;
+      // Igual que en connect(): anular antes de remover para que el
+      // callback "CLOSED" no programe una reconexión del canal eliminado.
+      state.channel = null;
+      client.removeChannel(channel);
     }
     delete channels[topic];
   }
@@ -468,7 +487,7 @@
         if (result.status === 401 && attempt === 0) {
           refreshAuth(function () {
             sendIngest(body, attempt + 1);
-          });
+          }, false);
           return;
         }
         finishIngest();

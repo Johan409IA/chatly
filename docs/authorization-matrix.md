@@ -1453,35 +1453,48 @@ Realtime utiliza topics privados. La autorización de Broadcast y Presence se re
 ### 7.2 Políticas de `realtime.messages`
 
 > RLS ya está habilitado en `realtime.messages`. No ejecutar `ALTER TABLE realtime.messages ENABLE ROW LEVEL SECURITY`.
+>
+> **Sondeo de permisos (0017/0019):** al entrar a un canal privado, Realtime comprueba la lectura insertando en `realtime.messages` una fila de prueba con solo `topic` y `extension` (`event` y `payload` en NULL) y evaluando RLS; luego hace ROLLBACK. La escritura se valida igual con una fila de prueba sin `event`/`payload`. Por eso las políticas `SELECT`/`INSERT` de los topics `conversation:*` y `presence:*` no pueden exigir un `event` o un `payload` concretos, ni limitarse a `extension = 'presence'` (cada canal incluye además el sondeo `broadcast`). Si se rompe esta regla, el join responde `Unauthorized: You do not have permissions to read from this Channel topic` y/o los Broadcast de `typing` se descartan en silencio, dejando Postgres Changes, Presence y typing sin canal.
+>
+> **Grants para Postgres Changes (0018):** el rol `authenticated` necesita `SELECT` en las tablas publicadas (`conversaciones`, `mensajes`, `miembros_conversacion`, `reacciones_mensaje`). Sin ese privilegio Realtime no valida filtros (`invalid column for filter id`) ni entrega filas; las políticas RLS siguen limitando las filas visibles. Únicamente se conceden esos `SELECT`; no hay escritura directa del navegador.
 
 ```sql
--- Recibir Broadcast de escritura solo en una conversación donde el actor sea miembro activo.
-create policy realtime_read_typing_conversation on realtime.messages
+-- Recibir Broadcast en una conversación donde el actor sea miembro activo.
+-- `event is null` cubre el sondeo de lectura de Realtime; el único evento que
+-- se publica en este topic es `typing` (la escritura sigue restringida abajo).
+create policy realtime_read_conversation_broadcast on realtime.messages
     for select to authenticated
     using (
         extension = 'broadcast'
-        and event = 'typing'
-        and realtime.topic() = 'conversation:' || app.topic_conversation_id()::text
         and app.topic_conversation_id() is not null
+        and realtime.topic() = 'conversation:' || app.topic_conversation_id()::text
+        and (event is null or event = 'typing')
         and (select app.is_active_member(app.topic_conversation_id()))
     );
 
--- Enviar únicamente typing y declarar el propio user_id en el payload.
-create policy realtime_write_typing_conversation on realtime.messages
+-- Enviar únicamente typing y, si el payload declara user_id, que sea el propio.
+-- El sondeo de escritura de Realtime inserta una fila con `event`/`payload`
+-- NULL, así que el CHECK no puede exigir ambos valores fijos (0019).
+create policy realtime_write_conversation_broadcast on realtime.messages
     for insert to authenticated
     with check (
         extension = 'broadcast'
-        and event = 'typing'
         and app.topic_conversation_id() is not null
+        and realtime.topic() = 'conversation:' || app.topic_conversation_id()::text
+        and (event is null or event = 'typing')
         and (select app.is_active_member(app.topic_conversation_id()))
-        and payload ->> 'user_id' = (select auth.uid())::text
+        and (
+            coalesce(payload ->> 'user_id', (select auth.uid())::text)
+            = (select auth.uid())::text
+        )
     );
 
--- Recibir presencia propia o de perfiles públicos.
+-- Recibir presencia propia o de perfiles públicos. Admite el sondeo
+-- `broadcast` que supabase-js incluye en todos los canales privados.
 create policy realtime_read_user_presence on realtime.messages
     for select to authenticated
     using (
-        extension = 'presence'
+        extension in ('presence', 'broadcast')
         and app.topic_user_id() is not null
         and realtime.topic() = 'presence:user:' || app.topic_user_id()::text
         and (select app.is_verified_actor())
