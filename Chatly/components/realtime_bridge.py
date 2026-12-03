@@ -3,9 +3,13 @@
 El script `assets/js/realtime-bridge.js` (cargado en el `<head>` desde
 `Chatly.py`) expone `window.ChatlyRealtime`; este componente crea el cliente
 de `@supabase/supabase-js` — el import lo resuelve Vite desde
-`frontend_packages` (rxconfig.py) — y lo entrega al puente junto con la URL
-pública del API. La publishable key y la URL de Supabase son datos públicos
-por diseño; el token de acceso nunca pasa por aquí: el puente lo renueva por
+`frontend_packages` (rxconfig.py) — y lo entrega al puente.
+
+La URL y la publishable key de Supabase NO se serializan aquí: `add_hooks` se
+evalúa en Python durante `reflex export`, así que en Docker quedaban grabados
+los marcadores de build (`build.invalid`). El puente las pide en runtime a
+`GET /api/config`, igual que hace con `apiBase`. Son datos públicos por
+diseño; el token de acceso nunca pasa por aquí: el puente lo renueva por
 `POST /api/auth/refresh` y lo conserva solo en memoria (Q61).
 """
 
@@ -21,20 +25,16 @@ class _RealtimeBridge(rx.el.Div):
     """Div invisible cuyo hook inicializa el puente una vez por página."""
 
     def add_hooks(self) -> list[str | Var]:
-        settings = get_settings()
+        # Solo se conoce en build la ruta del API que este mismo origen sirve
+        # (Caddy hace proxy de `/api/*`), nunca los datos de Supabase.
+        api_base = get_settings().api_public_url
         init_js = (
             "useEffect(() => {"
-            "try {"
-            f"const cliente = createClient({json.dumps(settings.supabase_url)}, "
-            f"{json.dumps(settings.supabase_publishable_key)}, "
-            "{accessToken: () => window.ChatlyRealtime.getAccessToken()});"
-            "if (window.ChatlyRealtime) {"
-            "window.ChatlyRealtime.init(cliente, "
-            f"{{ apiBase: {json.dumps(settings.api_public_url)} }});"
+            "if (!window.ChatlyRealtime) {"
+            "return;"
             "}"
-            "} catch (error) {"
-            "console.error('Realtime: no se pudo iniciar el puente', error);"
-            "}"
+            "window.ChatlyRealtime.initFromConfig(createClient, "
+            f"{json.dumps({'apiBase': api_base})});"
             "}, []);"
         )
         return [

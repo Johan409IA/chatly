@@ -110,6 +110,10 @@ La app corre en **https://chatly-3lh3.onrender.com** como servicio web Docker
   el rate limit viven en memoria del proceso (una sola instancia).
 - `Caddyfile`: sirve el frontend estático desde `/srv` y hace proxy de
   `/_event/*`, `/ping`, `/_health`, `/_upload*` y `/api/*` al backend (`:8000`).
+- Configuración pública del cliente: `GET /api/config` devuelve
+  `supabase_url` y `supabase_publishable_key` en runtime. No se serializan en
+  el componente Reflex porque `add_hooks` se evalúa durante `reflex export` y
+  los marcadores ficticios del build (`build.invalid`) quedarían en el JS.
 - `.dockerignore`: excluye `.web`, `.venv`, `.env`, `docs/` y `tests/` del build.
 - `requirements.txt`: se regenera con
   `uv export --no-dev --no-emit-project --no-hashes --format requirements-txt -o requirements.txt`.

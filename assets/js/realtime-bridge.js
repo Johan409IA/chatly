@@ -705,7 +705,78 @@
 
   // ------------------------------------------------------------ API
 
+  var configRequested = false;
+  var wasConnected = false;
+
+  // realtime-js 2.x no expone `onOpen`; la API pública para observar la salud
+  // de la conexión es `onHeartbeat` ("sent" | "ok" | "error" | "timeout" |
+  // "disconnected"). Se renueva el JWT al pasar de desconectado a `ok`, no en
+  // cada latido: `scheduleRefresh` reprograma su temporizador, así que
+  // llamarlo en cada heartbeat lo pospondría indefinidamente.
+  function watchConnection() {
+    if (!client || !client.realtime || typeof client.realtime.onHeartbeat !== "function") {
+      return;
+    }
+    client.realtime.onHeartbeat(function (status) {
+      if (status === "ok") {
+        if (!wasConnected) {
+          wasConnected = true;
+          scheduleRefresh();
+        }
+        return;
+      }
+      if (status === "error" || status === "timeout" || status === "disconnected") {
+        wasConnected = false;
+      }
+    });
+  }
+
+  function readConfig(createClientFn, options) {
+    api("/api/config")
+      .then(function (result) {
+        var config = result.body || {};
+        if (result.status !== 200 || !config.supabase_url || !config.supabase_publishable_key) {
+          console.error("Realtime: /api/config no devolvió la configuración de Supabase", result);
+          return;
+        }
+        var supabaseClient = null;
+        try {
+          supabaseClient = createClientFn(config.supabase_url, config.supabase_publishable_key, {
+            accessToken: function () {
+              return window.ChatlyRealtime.getAccessToken();
+            },
+          });
+        } catch (error) {
+          console.error("Realtime: no se pudo crear el cliente de Supabase", error);
+          return;
+        }
+        window.ChatlyRealtime.init(supabaseClient, options);
+      })
+      .catch(function (error) {
+        console.error("Realtime: no se pudo leer /api/config", error);
+      });
+  }
+
   window.ChatlyRealtime = {
+    /**
+     * Crea el cliente desde la configuración pública servida en runtime.
+     *
+     * `createClient` llega desde el bundle de Vite (lo importa el hook del
+     * componente Reflex); URL y publishable key se piden a `GET /api/config`
+     * para no grabar en el JS los marcadores ficticios del build de Docker.
+     */
+    initFromConfig: function (createClientFn, options) {
+      if (bootstrapped || configRequested) {
+        return;
+      }
+      if (typeof createClientFn !== "function") {
+        console.error("Realtime: createClient no está disponible en el bundle");
+        return;
+      }
+      configRequested = true;
+      rawApiBase = (options && options.apiBase) || "";
+      readConfig(createClientFn, options);
+    },
     init: function (supabaseClient, options) {
       if (bootstrapped) {
         return;
@@ -716,11 +787,7 @@
       bootstrapped = true;
       registerTab();
       refreshAuth();
-      if (client) {
-        client.realtime.onOpen(function () {
-          scheduleRefresh();
-        });
-      }
+      watchConnection();
     },
     setConversations: function (ids) {
       var wanted = (ids || []).slice();
@@ -779,7 +846,9 @@
       watchedPresence = {};
       accessToken = "";
       actorId = "";
+      wasConnected = false;
       bootstrapped = false;
+      configRequested = false;
     },
   };
 })();
