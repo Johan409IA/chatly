@@ -350,6 +350,15 @@ def _conversation_list() -> rx.Component:
             rx.text("MENSAJES", class_name="chatly-chat__section-label"),
             rx.spacer(),
             rx.button(
+                rx.icon("users_round", size=15),
+                on_click=ConversationState.open_group_composer,
+                class_name="chatly-chat__refresh",
+                variant="ghost",
+                type="button",
+                aria_label="Crear grupo",
+                title="Crear grupo",
+            ),
+            rx.button(
                 rx.icon("refresh_cw", size=15),
                 on_click=ConversationState.load_conversations,
                 class_name="chatly-chat__refresh",
@@ -1225,6 +1234,201 @@ def _realtime_notice() -> rx.Component:
     )
 
 
+def _group_member_row(user: UserItem) -> rx.Component:
+    """Resultado de búsqueda dentro del modal; clic para invitar o quitar."""
+    is_selected = ConversationState.group_selected_ids.contains(user.id)
+    return rx.button(
+        rx.hstack(
+            _avatar(user.initials, user.avatar_url, "2.25rem"),
+            rx.vstack(
+                rx.text(user.display_name, class_name="chatly-chat__conversation-name"),
+                rx.text(
+                    rx.cond(user.alias != "", "@" + user.alias, "Sin alias visible"),
+                    class_name="chatly-chat__conversation-preview",
+                ),
+                spacing="0",
+                align="start",
+                min_width="0",
+                flex="1",
+            ),
+            rx.cond(
+                is_selected,
+                rx.icon("circle_check", size=17, class_name="chatly-group-composer__check"),
+                rx.icon("circle", size=17, class_name="chatly-group-composer__circle"),
+            ),
+            width="100%",
+            align="center",
+            spacing="3",
+        ),
+        on_click=ConversationState.toggle_group_member(
+            user.id, user.alias, user.display_name, user.avatar_url
+        ),
+        class_name=rx.cond(
+            is_selected,
+            "chatly-group-composer__result chatly-group-composer__result--selected",
+            "chatly-group-composer__result",
+        ),
+        variant="ghost",
+        width="100%",
+        type="button",
+    )
+
+
+def _group_member_chip(member: UserItem) -> rx.Component:
+    return rx.hstack(
+        rx.text(
+            rx.cond(member.alias != "", "@" + member.alias, member.display_name),
+            class_name="chatly-group-composer__chip-text",
+        ),
+        rx.button(
+            rx.icon("x", size=12),
+            on_click=ConversationState.remove_group_member(member.id),
+            class_name="chatly-group-composer__chip-remove",
+            variant="ghost",
+            type="button",
+            aria_label="Quitar integrante",
+        ),
+        class_name="chatly-group-composer__chip",
+        spacing="1",
+        align="center",
+    )
+
+
+def _group_member_results() -> rx.Component:
+    return rx.vstack(
+        rx.cond(
+            ConversationState.is_searching_group_members,
+            rx.text("Buscando personas…", class_name="chatly-chat__searching-users"),
+            rx.cond(
+                ConversationState.group_member_results.length() > 0,
+                rx.vstack(
+                    rx.foreach(ConversationState.group_member_results, _group_member_row),
+                    spacing="1",
+                    width="100%",
+                ),
+                rx.cond(
+                    ConversationState.group_member_query.strip().length() >= 2,
+                    rx.text("Sin resultados", class_name="chatly-chat__searching-users"),
+                    rx.text(
+                        "Escribe al menos 2 caracteres para buscar por alias.",
+                        class_name="chatly-chat__searching-users",
+                    ),
+                ),
+            ),
+        ),
+        spacing="1",
+        width="100%",
+        class_name="chatly-group-composer__results",
+    )
+
+
+def group_composer() -> rx.Component:
+    """Modal de creación de grupo (§7.3): nombre + integrantes (3–10 contándote)."""
+    return rx.cond(
+        ConversationState.is_group_composer_open,
+        rx.box(
+            rx.box(
+                on_click=ConversationState.close_group_composer,
+                class_name="chatly-group-composer__backdrop",
+            ),
+            rx.vstack(
+                rx.hstack(
+                    rx.icon("users_round", size=16, class_name="chatly-group-composer__icon"),
+                    rx.text("Nuevo grupo", class_name="chatly-group-composer__title"),
+                    rx.spacer(),
+                    rx.button(
+                        rx.icon("x", size=15),
+                        on_click=ConversationState.close_group_composer,
+                        class_name="chatly-chat__reply-chip-cancel",
+                        variant="ghost",
+                        type="button",
+                        aria_label="Cerrar creación de grupo",
+                    ),
+                    width="100%",
+                    align="center",
+                    spacing="2",
+                ),
+                rx.input(
+                    value=ConversationState.group_name_draft,
+                    on_change=ConversationState.set_group_name,
+                    placeholder="Nombre del grupo (3–40 caracteres)",
+                    max_length=40,
+                    class_name="chatly-group-composer__input",
+                    width="100%",
+                ),
+                rx.box(
+                    rx.icon("search", size=15),
+                    rx.input(
+                        value=ConversationState.group_member_query,
+                        on_change=ConversationState.set_group_member_query,
+                        placeholder="Buscar personas por alias…",
+                        aria_label="Buscar integrantes",
+                        class_name="chatly-chat__search-input",
+                    ),
+                    class_name="chatly-chat__search chatly-group-composer__search",
+                ),
+                _group_member_results(),
+                rx.cond(
+                    ConversationState.group_selected_members.length() > 0,
+                    rx.hstack(
+                        rx.foreach(ConversationState.group_selected_members, _group_member_chip),
+                        class_name="chatly-group-composer__chips",
+                        wrap="wrap",
+                        spacing="1",
+                        width="100%",
+                    ),
+                    rx.fragment(),
+                ),
+                rx.hstack(
+                    rx.text(
+                        ConversationState.group_members_count.to_string()
+                        + "/10 integrantes contándote",
+                        class_name="chatly-group-composer__count",
+                    ),
+                    rx.spacer(),
+                    rx.text("Mínimo 3 contándote", class_name="chatly-group-composer__hint"),
+                    width="100%",
+                    align="center",
+                    spacing="2",
+                ),
+                rx.cond(
+                    ConversationState.group_form_error != "",
+                    rx.text(ConversationState.group_form_error, class_name="chatly-poll__error"),
+                    rx.fragment(),
+                ),
+                rx.hstack(
+                    rx.spacer(),
+                    rx.button(
+                        "Cancelar",
+                        on_click=ConversationState.close_group_composer,
+                        class_name="chatly-poll__secondary-btn",
+                        variant="ghost",
+                        type="button",
+                        size="1",
+                    ),
+                    rx.button(
+                        "Crear grupo",
+                        on_click=ConversationState.create_group,
+                        loading=ConversationState.is_creating_group,
+                        disabled=~ConversationState.can_submit_group,
+                        class_name="chatly-poll__primary-btn",
+                        type="button",
+                        size="1",
+                    ),
+                    width="100%",
+                    align="center",
+                    spacing="2",
+                ),
+                class_name="chatly-group-composer__card",
+                spacing="3",
+                width="100%",
+            ),
+            class_name="chatly-group-composer",
+        ),
+        rx.fragment(),
+    )
+
+
 def chat_interface() -> rx.Component:
     """Interfaz principal; no incluye contenido simulado."""
     return rx.box(
@@ -1243,6 +1447,7 @@ def chat_interface() -> rx.Component:
             class_name="chatly-chat__main",
         ),
         _conversation_info(),
+        group_composer(),
         class_name=rx.cond(
             ConversationState.has_selected_chat,
             "chatly-chat chatly-chat--conversation-open",

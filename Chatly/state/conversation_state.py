@@ -206,6 +206,17 @@ class ConversationState(rx.State):
     edit_poll_error: str = ""
     deleting_poll_id: str = ""
     expanded_voters_option_id: str = ""
+    # Creación de grupos (§7.3): modal con nombre y búsqueda de integrantes;
+    # el backend exige 3–10 integrantes contando al creador (admin).
+    is_group_composer_open: bool = False
+    group_name_draft: str = ""
+    group_member_query: str = ""
+    group_member_results: list[UserItem] = []
+    group_selected_ids: list[str] = []
+    group_selected_members: list[UserItem] = []
+    is_searching_group_members: bool = False
+    is_creating_group: bool = False
+    group_form_error: str = ""
     # Respaldo temporal para revertir voto optimista si el backend rechaza.
     _pending_vote_backup: dict[str, PollItem] = {}
 
@@ -288,6 +299,18 @@ class ConversationState(rx.State):
     @rx.var
     def can_remove_edit_poll_option(self) -> bool:
         return len(self.edit_poll_options) > _POLL_OPTIONS_MIN
+
+    @rx.var
+    def group_members_count(self) -> int:
+        return len(self.group_selected_ids) + 1
+
+    @rx.var
+    def can_submit_group(self) -> bool:
+        return (
+            len(self.group_name_draft.strip()) >= 3
+            and len(self.group_selected_ids) >= 2
+            and not self.is_creating_group
+        )
 
     @rx.event
     def load_profile(self) -> rx.event.EventSpec:
@@ -1133,6 +1156,178 @@ class ConversationState(rx.State):
             self.load_conversation_detail(),
             self.load_messages(),
         ]
+
+    # ------------------------------------------------------------------
+    # Creación de grupos (§7.3)
+    # ------------------------------------------------------------------
+
+    def _reset_group_composer(self) -> None:
+        self.is_group_composer_open = False
+        self.group_name_draft = ""
+        self.group_member_query = ""
+        self.group_member_results = []
+        self.group_selected_ids = []
+        self.group_selected_members = []
+        self.is_searching_group_members = False
+        self.is_creating_group = False
+        self.group_form_error = ""
+
+    @rx.event
+    def open_group_composer(self) -> None:
+        self._reset_group_composer()
+        self.is_group_composer_open = True
+
+    @rx.event
+    def close_group_composer(self) -> None:
+        self._reset_group_composer()
+
+    @rx.event
+    def set_group_name(self, value: str) -> None:
+        self.group_name_draft = value
+        if self.group_form_error and len(value.strip()) >= 3:
+            self.group_form_error = ""
+
+    @rx.event
+    def set_group_member_query(self, value: str) -> rx.event.EventSpec | None:
+        self.group_member_query = value
+        query = value.strip()
+        if len(query) < 2:
+            self.group_member_results = []
+            self.is_searching_group_members = False
+            return None
+        self.is_searching_group_members = True
+        return rx.call_script(
+            fetch_script(f"/api/users/search?q={quote(query, safe='')}"),
+            callback=ConversationState.handle_group_member_results,
+        )
+
+    @rx.event
+    def handle_group_member_results(
+        self, result: Any
+    ) -> list[rx.event.EventSpec] | rx.event.EventSpec:
+        status, body, _ = parse_response(result)
+        self.is_searching_group_members = False
+        if status != 200:
+            if status == 401:
+                return rx.redirect("/login")
+            self.group_member_results = []
+            return []
+        results = body.get("results")
+        if not isinstance(results, list):
+            self.group_member_results = []
+            return []
+        parsed: list[UserItem] = []
+        for item in results:
+            if not isinstance(item, dict) or not item.get("id"):
+                continue
+            display_name = str(item.get("display_name") or item.get("alias") or "Usuario")
+            parsed.append(
+                UserItem(
+                    id=str(item["id"]),
+                    alias=str(item.get("alias") or ""),
+                    display_name=display_name,
+                    initials=self._initials_from_name(display_name),
+                    avatar_url=str(item.get("avatar_url") or ""),
+                )
+            )
+        self.group_member_results = parsed
+        return []
+
+    @rx.event
+    def toggle_group_member(
+        self, user_id: str, alias: str, display_name: str, avatar_url: str
+    ) -> None:
+        if not user_id:
+            return
+        if user_id in self.group_selected_ids:
+            self.group_selected_ids = [uid for uid in self.group_selected_ids if uid != user_id]
+            self.group_selected_members = [
+                member for member in self.group_selected_members if member.id != user_id
+            ]
+            self.group_form_error = ""
+            return
+        if len(self.group_selected_ids) >= 9:
+            self.group_form_error = "Un grupo no puede superar 10 integrantes contándote."
+            return
+        label = display_name.strip() or (f"@{alias}" if alias else "Usuario")
+        self.group_selected_ids = [*self.group_selected_ids, user_id]
+        self.group_selected_members = [
+            *self.group_selected_members,
+            UserItem(
+                id=user_id,
+                alias=alias,
+                display_name=label,
+                initials=self._initials_from_name(label),
+                avatar_url=avatar_url,
+            ),
+        ]
+        self.group_form_error = ""
+
+    @rx.event
+    def remove_group_member(self, user_id: str) -> None:
+        self.group_selected_ids = [uid for uid in self.group_selected_ids if uid != user_id]
+        self.group_selected_members = [
+            member for member in self.group_selected_members if member.id != user_id
+        ]
+
+    @rx.event
+    def create_group(self) -> rx.event.EventSpec | list:
+        name = " ".join(self.group_name_draft.split())
+        if len(name) < 3:
+            self.group_form_error = "El nombre del grupo necesita al menos 3 caracteres."
+            return []
+        if len(self.group_selected_ids) < 2:
+            self.group_form_error = "Un grupo necesita al menos 3 integrantes contándote."
+            return []
+        if self.is_creating_group:
+            return []
+        self.group_form_error = ""
+        self.is_creating_group = True
+        return rx.call_script(
+            fetch_script(
+                "/api/conversations/groups",
+                method="POST",
+                payload={"name": name, "member_ids": self.group_selected_ids},
+                request_id="create-group",
+            ),
+            callback=ConversationState.handle_create_group_result,
+        )
+
+    @rx.event
+    def handle_create_group_result(
+        self, result: Any
+    ) -> list[rx.event.EventSpec] | rx.event.EventSpec:
+        status, body, _ = parse_response(result)
+        self.is_creating_group = False
+        if status == 401:
+            return rx.redirect("/login")
+        if status != 201:
+            self.group_form_error = self._error_message(body, status)
+            return []
+        conversation_id = str(body.get("id") or "")
+        name = str(body.get("name") or "").strip()
+        members = body.get("members")
+        members_count = (
+            len(members)
+            if isinstance(members, list) and members
+            else len(self.group_selected_ids) + 1
+        )
+        if not conversation_id or not name:
+            self.group_form_error = "El servidor devolvió una respuesta no válida."
+            return []
+        self._reset_group_composer()
+        conversation = ConversationItem(
+            id=conversation_id,
+            name=name,
+            initials=self._initials_from_name(name),
+            avatar_url="",
+            preview="Sin mensajes aún",
+            last_message_at="",
+            unread_count=0,
+            members_count=members_count,
+            sort_key="",
+        )
+        return [*self._select_and_load(conversation), self.load_conversations()]
 
     @rx.event
     def set_message_draft(self, value: str) -> rx.event.EventSpec | None:

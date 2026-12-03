@@ -1831,6 +1831,149 @@ body:has(.chatly-chat) {
   font-size: 11.5px;
 }
 
+/* ------------------------------------------------- creación de grupos */
+
+.chatly-group-composer {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.chatly-group-composer__backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(3, 7, 18, 0.72);
+  backdrop-filter: blur(6px);
+}
+
+.chatly-group-composer__card {
+  position: relative;
+  width: min(440px, 100%);
+  max-height: min(660px, calc(100vh - 48px));
+  overflow-y: auto;
+  padding: 18px;
+  border: 1px solid rgba(110, 162, 255, 0.36);
+  border-radius: 18px;
+  background: rgba(16, 26, 48, 0.92);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 24px 64px rgba(2, 8, 22, 0.55);
+}
+
+.chatly-group-composer__icon {
+  color: #3d8bff;
+}
+
+.chatly-group-composer__title {
+  color: var(--chatly-chat-ink-strong);
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.chatly-group-composer__input {
+  height: 42px;
+  padding: 0 13px;
+  border: 1px solid var(--chatly-chat-line);
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.045);
+  color: var(--chatly-chat-ink);
+  font-size: 13.5px;
+  outline: none;
+  transition:
+    border-color 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.chatly-group-composer__input:focus {
+  border-color: rgba(96, 158, 255, 0.66);
+  box-shadow: 0 0 0 3px rgba(61, 139, 255, 0.14);
+}
+
+.chatly-group-composer__search {
+  height: 42px;
+  margin-bottom: 0;
+}
+
+.chatly-group-composer__results {
+  max-height: 240px;
+  overflow-y: auto;
+  border: 1px solid transparent;
+}
+
+.chatly-group-composer__result {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  text-align: left;
+  transition: background 140ms ease;
+}
+
+.chatly-group-composer__result:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.chatly-group-composer__result--selected {
+  border-color: rgba(61, 139, 255, 0.4);
+  background: rgba(61, 139, 255, 0.12);
+}
+
+.chatly-group-composer__check {
+  color: #3d8bff;
+  flex: 0 0 auto;
+}
+
+.chatly-group-composer__circle {
+  color: rgba(154, 168, 196, 0.6);
+  flex: 0 0 auto;
+}
+
+.chatly-group-composer__chips {
+  row-gap: 6px;
+}
+
+.chatly-group-composer__chip {
+  padding: 3px 4px 3px 10px;
+  border: 1px solid rgba(148, 168, 214, 0.24);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.chatly-group-composer__chip-text {
+  color: #dbe6ff;
+  font-size: 11.5px;
+}
+
+.chatly-group-composer__chip-remove {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  color: #9aa8c4;
+  cursor: pointer;
+}
+
+.chatly-group-composer__chip-remove:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: white;
+}
+
+.chatly-group-composer__count {
+  color: var(--chatly-chat-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.chatly-group-composer__hint {
+  color: var(--chatly-chat-muted);
+  font-size: 11px;
+}
+
 /* ------------------------------------------------- adaptación Radix al tema oscuro */
 
 /* La app entera es nocturna: callouts, badges, botones soft, tooltips y
