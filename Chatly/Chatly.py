@@ -162,6 +162,7 @@ app.add_page(
     image=APP_ICON,
     on_load=[
         SessionState.guard_page,
+        DiscoverState.apply_initial_tab,
         DiscoverState.load_people,
         DiscoverState.load_groups,
         DiscoverState.load_my_request,

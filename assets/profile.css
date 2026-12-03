@@ -1,10 +1,37 @@
-/* Chatly — pantalla de perfil propio (datos, intereses y visibilidad). */
+/* Chatly — pantalla de perfil propio (datos, intereses y visibilidad).
+
+   Usa el mismo lenguaje nocturno de cristal que la interfaz principal:
+   canvas #060a14, paneles glass, acento #3d8bff y tipografia Inter. */
+
+body:has(.chatly-profile) {
+  background: #060a14;
+}
 
 .chatly-profile {
-  --chatly-profile-ink: #15213a;
-  --chatly-profile-muted: #8792a8;
-  --chatly-profile-accent: #5278e8;
-  --chatly-profile-canvas: #f5f7fb;
+  --chatly-profile-ink: #eaf0ff;
+  --chatly-profile-ink-strong: #f7f9ff;
+  --chatly-profile-muted: #96a4c0;
+  --chatly-profile-accent: #3d8bff;
+  --chatly-profile-accent-bright: #79b7ff;
+  --chatly-profile-accent-soft: rgba(61, 139, 255, 0.16);
+  --chatly-profile-accent-gradient: linear-gradient(180deg, #5aa3ff, #2a6ff0);
+  --chatly-profile-canvas: #060a14;
+  --chatly-profile-panel: rgba(15, 23, 42, 0.88);
+  --chatly-profile-line: rgba(148, 168, 214, 0.13);
+  --chatly-profile-line-strong: rgba(148, 168, 214, 0.22);
+
+  /* Componentes Radix (inputs, select, switch, botones) alineados al tema. */
+  --accent-9: #3d8bff;
+  --accent-10: #2a6ff0;
+  --accent-9-contrast: #ffffff;
+  --accent-a3: rgba(61, 139, 255, 0.12);
+  --accent-a4: rgba(61, 139, 255, 0.16);
+  --accent-a5: rgba(61, 139, 255, 0.2);
+  --accent-a6: rgba(61, 139, 255, 0.25);
+  --gray-a3: rgba(255, 255, 255, 0.045);
+  --gray-a4: rgba(255, 255, 255, 0.06);
+  --gray-a5: rgba(255, 255, 255, 0.075);
+  --color-panel-solid: rgba(255, 255, 255, 0.045);
 
   display: flex;
   justify-content: center;
@@ -13,7 +40,9 @@
   padding: 32px 20px 48px;
   box-sizing: border-box;
   background:
-    radial-gradient(110% 70% at 50% 0%, rgba(82, 120, 232, 0.1), transparent 70%),
+    radial-gradient(55% 45% at 6% 4%, rgba(48, 104, 214, 0.3), transparent 72%),
+    radial-gradient(50% 45% at 96% 96%, rgba(33, 77, 172, 0.22), transparent 72%),
+    radial-gradient(45% 55% at 58% 0%, rgba(72, 140, 255, 0.09), transparent 75%),
     var(--chatly-profile-canvas);
   color: var(--chatly-profile-ink);
   font-family: "Inter", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
@@ -36,13 +65,15 @@
 .chatly-profile__back {
   display: inline-flex;
   width: fit-content;
-  color: var(--chatly-profile-accent);
+  color: var(--chatly-profile-accent-bright);
   font-size: 0.9rem;
   font-weight: 500;
   text-decoration: none;
+  transition: color 160ms ease;
 }
 
 .chatly-profile__back:hover {
+  color: var(--chatly-profile-ink-strong);
   text-decoration: underline;
 }
 
@@ -52,7 +83,8 @@
 }
 
 .chatly-profile__title {
-  letter-spacing: -0.01em;
+  color: var(--chatly-profile-ink-strong);
+  letter-spacing: -0.035em;
 }
 
 .chatly-profile__status {
@@ -64,27 +96,34 @@
   flex-direction: column;
   gap: 14px;
   padding: 22px 24px;
-  border: 1px solid rgba(203, 214, 240, 0.55);
-  border-radius: 16px;
-  background: #ffffff;
-  box-shadow: 0 12px 30px rgba(21, 33, 58, 0.06);
+  border: 1px solid var(--chatly-profile-line);
+  border-radius: 20px;
+  background:
+    radial-gradient(120% 45% at 0% 0%, rgba(58, 112, 218, 0.16), transparent 66%),
+    linear-gradient(180deg, rgba(17, 26, 46, 0.92), rgba(11, 18, 33, 0.92));
+  box-shadow:
+    0 24px 60px rgba(2, 6, 18, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 
 .chatly-profile__section-title {
+  color: var(--chatly-profile-ink-strong);
   letter-spacing: -0.01em;
 }
 
 .chatly-profile__identity {
   padding: 10px 14px;
+  border: 1px solid var(--chatly-profile-line);
   border-radius: 10px;
-  background: rgba(82, 120, 232, 0.07);
+  background: rgba(61, 139, 255, 0.1);
 }
 
 .chatly-profile__identity-icon {
-  color: var(--chatly-profile-accent);
+  color: var(--chatly-profile-accent-bright);
 }
 
 .chatly-profile__email {
+  color: var(--chatly-profile-ink);
   font-size: 0.92rem;
   font-weight: 500;
 }
@@ -96,6 +135,7 @@
 }
 
 .chatly-profile__label {
+  color: var(--chatly-profile-ink);
   font-size: 0.85rem;
   font-weight: 600;
 }
@@ -107,12 +147,12 @@
 }
 
 .chatly-profile__error {
-  color: #d64550;
+  color: #ff8a93;
   font-size: 0.82rem;
 }
 
 .chatly-profile__message {
-  color: #1f8a4c;
+  color: #5fd39a;
   font-size: 0.85rem;
   font-weight: 500;
 }
@@ -120,6 +160,56 @@
 .chatly-profile__submit {
   width: fit-content;
   margin-top: 4px;
+}
+
+/* Controles Radix oscuros dentro del perfil (TextField, Select, Switch). */
+
+.chatly-profile .rt-TextFieldRoot,
+.chatly-profile .rt-SelectTrigger {
+  border: 1px solid var(--chatly-profile-line-strong);
+  background: rgba(255, 255, 255, 0.045);
+  color: var(--chatly-profile-ink);
+  transition:
+    border-color 160ms ease,
+    box-shadow 160ms ease,
+    background 160ms ease;
+}
+
+.chatly-profile .rt-TextFieldRoot:focus-within,
+.chatly-profile .rt-SelectTrigger:focus-within {
+  border-color: rgba(96, 158, 255, 0.66);
+  background: rgba(255, 255, 255, 0.06);
+  box-shadow:
+    0 0 0 4px rgba(61, 139, 255, 0.14),
+    0 0 22px rgba(61, 139, 255, 0.18);
+}
+
+.chatly-profile .rt-TextFieldInput,
+.chatly-profile .rt-SelectTriggerText {
+  color: var(--chatly-profile-ink);
+}
+
+.chatly-profile .rt-TextFieldInput::placeholder {
+  color: var(--chatly-profile-muted);
+}
+
+.chatly-profile .rt-Button.variant-solid,
+.chatly-profile .rt-Button.rt-variant-solid {
+  background: var(--chatly-profile-accent-gradient);
+  box-shadow:
+    0 10px 26px rgba(31, 107, 235, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24);
+}
+
+.chatly-profile .rt-Button.variant-soft,
+.chatly-profile .rt-Button.rt-variant-soft {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--chatly-profile-ink);
+}
+
+.chatly-profile .rt-Button.variant-soft:hover,
+.chatly-profile .rt-Button.rt-variant-soft:hover {
+  background: rgba(255, 255, 255, 0.1);
 }
 
 .chatly-profile__avatar-row {
@@ -134,16 +224,17 @@
   height: 88px;
   align-items: center;
   justify-content: center;
-  border: 1px solid rgba(135, 146, 168, 0.28);
+  border: 1px solid rgba(148, 168, 214, 0.28);
   border-radius: 50%;
   object-fit: cover;
 }
 
 .chatly-profile__avatar-fallback {
-  background: rgba(82, 120, 232, 0.12);
-  color: #2b4bbf;
+  background: linear-gradient(135deg, #4a93ff, #1f6beb);
+  color: #ffffff;
   font-size: 1.5rem;
   font-weight: 700;
+  box-shadow: 0 10px 26px rgba(31, 107, 235, 0.3);
 }
 
 .chatly-profile__category {
@@ -168,18 +259,28 @@
 
 .chatly-profile__chip {
   padding: 6px 14px;
-  border: 1px solid rgba(135, 146, 168, 0.4);
+  border: 1px solid var(--chatly-profile-line-strong);
   border-radius: 999px;
-  background: #ffffff;
+  background: rgba(255, 255, 255, 0.045);
   color: var(--chatly-profile-ink);
   font-size: 0.85rem;
   cursor: pointer;
+  transition:
+    border-color 160ms ease,
+    background 160ms ease,
+    color 160ms ease;
 }
 
-.chatly-profile__chip--on {
-  border-color: var(--chatly-profile-accent);
-  background: rgba(82, 120, 232, 0.12);
-  color: #2b4bbf;
+.chatly-profile__chip:hover {
+  border-color: rgba(96, 158, 255, 0.5);
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.chatly-profile__chip--on,
+.chatly-profile__chip--on:hover {
+  border-color: rgba(122, 178, 255, 0.6);
+  background: var(--chatly-profile-accent-soft);
+  color: #bcd4ff;
   font-weight: 600;
 }
 

@@ -185,10 +185,8 @@ def _navigation_rail() -> rx.Component:
         rx.vstack(
             _navigation_item("messages_square", "Chats", active=True),
             _navigation_item("compass", "Descubrir", href="/discover"),
-            _navigation_item("users_round", "Comunidades"),
-            _navigation_item("users", "Amigos"),
+            _navigation_item("users_round", "Comunidades", href="/discover?tab=groups"),
             _navigation_item("user_round", "Perfil", href="/profile"),
-            _navigation_item("settings", "Ajustes"),
             class_name="chatly-chat__navigation",
             spacing="2",
             width="100%",
