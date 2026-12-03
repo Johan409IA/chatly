@@ -28,13 +28,23 @@ class _RealtimeBridge(rx.el.Div):
         # Solo se conoce en build la ruta del API que este mismo origen sirve
         # (Caddy hace proxy de `/api/*`), nunca los datos de Supabase.
         api_base = get_settings().api_public_url
+        # El script del bridge lo inyecta react-helmet: puede terminar de cargar
+        # después de este efecto (visto en /discover). Reintenta hasta 5 s en
+        # lugar de rendirse; `initFromConfig` es idempotente.
         init_js = (
             "useEffect(() => {"
-            "if (!window.ChatlyRealtime) {"
-            "return;"
-            "}"
+            "let attempts = 0;"
+            "const start = () => {"
+            "if (window.ChatlyRealtime) {"
             "window.ChatlyRealtime.initFromConfig(createClient, "
             f"{json.dumps({'apiBase': api_base})});"
+            "return;"
+            "}"
+            "if (attempts++ < 50) {"
+            "window.setTimeout(start, 100);"
+            "}"
+            "};"
+            "start();"
             "}, []);"
         )
         return [
