@@ -155,6 +155,13 @@ class DiscoverState(rx.State):
         return []
 
     @rx.event
+    def apply_initial_tab(self) -> None:
+        """Fija la pestaña inicial desde el query param (?tab=people|groups)."""
+        tab = self.router.page.params.get("tab", "")
+        if tab in ("people", "groups"):
+            self.tab = tab
+
+    @rx.event
     def load_people(self) -> list[rx.event.EventSpec]:
         """Primera página de personas recomendadas (renueva la semilla)."""
         self.is_loading = True
@@ -240,9 +247,11 @@ class DiscoverState(rx.State):
     @rx.event
     def handle_groups_result(self, result: Any) -> list[rx.event.EventSpec]:
         status, body, request_id = parse_response(result)
-        if request_id == "groups-more" or request_id == "groups-search":
+        if request_id == "groups-more":
             self.is_loading_more = False
         else:
+            # Incluye «groups-search»: la búsqueda pinta el spinner con
+            # `is_loading` y, si no se apaga aquí, nunca muestra resultados.
             self.is_loading = False
         if status == 401:
             return rx.redirect("/login")
