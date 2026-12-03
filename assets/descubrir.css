@@ -182,6 +182,48 @@
 
 .chatly-discover__search-input {
   width: 100%;
+  border: 1px solid rgba(148, 168, 214, 0.22);
+  border-radius: 0.6rem;
+  background: rgba(255, 255, 255, 0.045);
+  color: #eaf0ff;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease,
+    background 0.15s ease;
+}
+
+.chatly-discover__search-input:focus-within {
+  border-color: rgba(96, 158, 255, 0.66);
+  background: rgba(255, 255, 255, 0.06);
+  box-shadow:
+    0 0 0 4px rgba(61, 139, 255, 0.14),
+    0 0 22px rgba(61, 139, 255, 0.18);
+}
+
+.chatly-discover__search-input input,
+.chatly-discover__search-input textarea {
+  color: #eaf0ff;
+}
+
+.chatly-discover__search-input input::placeholder,
+.chatly-discover__search-input textarea::placeholder {
+  color: #96a4c0;
+}
+
+.chatly-discover__more,
+.chatly-discover__refresh {
+  border: 1px solid rgba(148, 168, 214, 0.22);
+  background: rgba(255, 255, 255, 0.06);
+  color: #eaf0ff;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease;
+}
+
+.chatly-discover__more:hover,
+.chatly-discover__refresh:hover {
+  border-color: rgba(96, 158, 255, 0.5);
+  background: rgba(255, 255, 255, 0.1);
 }
 
 .chatly-discover__status {

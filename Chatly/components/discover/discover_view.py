@@ -323,6 +323,7 @@ def discover_page() -> rx.Component:
                     on_click=DiscoverState.refresh,
                     variant="soft",
                     size="1",
+                    class_name="chatly-discover__refresh",
                     aria_label="Actualizar recomendaciones",
                 ),
                 align="center",

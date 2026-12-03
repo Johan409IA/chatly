@@ -1830,3 +1830,85 @@ body:has(.chatly-chat) {
   color: #ff8e95;
   font-size: 11.5px;
 }
+
+/* ------------------------------------------------- adaptación Radix al tema oscuro */
+
+/* La app entera es nocturna: callouts, badges, botones soft, tooltips y
+   popovers de Radix llegan en apariencia clara; se adaptan aquí de forma
+   global con :where() para no superar la especificidad de clases propias. */
+
+.rt-Callout {
+  border: 1px solid rgba(148, 168, 214, 0.22);
+  background: rgba(255, 255, 255, 0.05);
+  color: #eaf0ff;
+}
+
+.rt-Callout:where([data-color="red"], [class*="color-red"]) {
+  border-color: rgba(255, 120, 120, 0.4);
+  background: rgba(255, 90, 90, 0.12);
+  color: #ffb3b3;
+}
+
+.rt-Callout:where([data-color="grass"], [class*="color-grass"]),
+.rt-Callout:where([data-color="green"], [class*="color-green"]) {
+  border-color: rgba(90, 211, 160, 0.4);
+  background: rgba(56, 211, 159, 0.12);
+  color: #9be8c8;
+}
+
+.rt-Callout:where([data-color="blue"], [class*="color-blue"]) {
+  border-color: rgba(120, 180, 255, 0.4);
+  background: rgba(61, 139, 255, 0.14);
+  color: #bcd6ff;
+}
+
+.rt-Badge:where(.variant-soft, .rt-variant-soft) {
+  border: 1px solid rgba(148, 168, 214, 0.22);
+  background: rgba(255, 255, 255, 0.06);
+  color: #dbe6ff;
+}
+
+.rt-Badge:where([data-color="green"], [class*="color-green"]) {
+  background: rgba(56, 211, 159, 0.14);
+  border-color: rgba(90, 211, 160, 0.4);
+  color: #9be8c8;
+}
+
+.rt-Badge:where([data-color="orange"], [class*="color-orange"]) {
+  background: rgba(255, 176, 80, 0.14);
+  border-color: rgba(255, 190, 120, 0.4);
+  color: #ffd9a8;
+}
+
+.rt-Button:where(.variant-soft, .rt-variant-soft) {
+  background: rgba(255, 255, 255, 0.06);
+  color: #eaf0ff;
+}
+
+.rt-Button:where(.variant-soft, .rt-variant-soft):hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.rt-Button:where([data-color="red"], [class*="color-red"]):where(
+    .variant-ghost,
+    .rt-variant-ghost
+  ) {
+  color: #ff8a93;
+}
+
+.rt-TooltipContent {
+  border: 1px solid rgba(148, 168, 214, 0.22);
+  background: #1c2842;
+  color: #eaf0ff;
+}
+
+.rt-SelectContent {
+  border: 1px solid rgba(148, 168, 214, 0.22);
+  background: #101a30;
+  color: #eaf0ff;
+}
+
+.rt-SelectContent .rt-SelectItem[data-highlighted] {
+  background: rgba(61, 139, 255, 0.16);
+  color: #ffffff;
+}
