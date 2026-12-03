@@ -22,6 +22,7 @@ jobs:
       TEST_DATABASE_URL: postgresql+psycopg://ci:ci@localhost:5432/chatly
       SUPABASE_URL: https://ci.invalid
       SUPABASE_PUBLISHABLE_KEY: ci
+      SUPABASE_SERVICE_ROLE_KEY: ci
       SUPABASE_JWKS_URL: https://ci.invalid/.well-known/jwks.json
 
     steps:
