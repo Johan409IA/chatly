@@ -32,6 +32,7 @@ Memoria del proyecto entre sesiones de agente. Máximo ~50 líneas.
 - Registro/intereses: validación antes de `sign_up`; filtro `activo` vive en el SQL.
 - No crear perfiles/datos de prueba sin permiso: `perfiles.id` tiene FK a `auth.users`.
 - `solicitudes_union`/`intereses_conversacion` son «solo backend» (0013): el servicio filtra; no exponer a authenticated/anon.
+- **Fix WebSocket inestable en Render (2026-12-03)**: el Dockerfile exportaba `REFLEX_REDIS_URL`, y Reflex entonces arranca `min(cpu_count*2+1, 8)` workers de granian (visto en logs: el warm-up se repetía 8 veces por arranque). En Free (0.1 CPU/512 MB) esos procesos mueren por falta de memoria y cortan los WebSocket → toast «Cannot connect to server». Corrección: quitar `redis-server`/`REFLEX_REDIS_URL` y fijar `GRANIAN_WORKERS=1` (coherente con arquitectura de una instancia sin Redis).
 
 ## Aprendizajes y errores a evitar
 

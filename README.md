@@ -105,7 +105,9 @@ La app corre en **https://chatly-3lh3.onrender.com** como servicio web Docker
 
 - `Dockerfile`: imagen de un solo contenedor. En el build exporta el frontend
   con Bun y, al arrancar, aplica `alembic upgrade head`, levanta Caddy (puerto
-  `$PORT`, 10000 por defecto) y redis, y ejecuta `reflex run --env prod`.
+  `$PORT`, 10000 por defecto) y ejecuta `reflex run --env prod` con un único
+  worker de granian (`GRANIAN_WORKERS=1`). Sin Redis: el registro de sesiones y
+  el rate limit viven en memoria del proceso (una sola instancia).
 - `Caddyfile`: sirve el frontend estático desde `/srv` y hace proxy de
   `/_event/*`, `/ping`, `/_health`, `/_upload*` y `/api/*` al backend (`:8000`).
 - `.dockerignore`: excluye `.web`, `.venv`, `.env`, `docs/` y `tests/` del build.

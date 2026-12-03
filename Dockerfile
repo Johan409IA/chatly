@@ -36,15 +36,20 @@ RUN --mount=type=cache,target=/root/.bun/install/cache \
 
 FROM python:3.13-slim
 
-RUN apt-get update -y && apt-get install -y --no-install-recommends redis-server && rm -rf /var/lib/apt/lists/*
 COPY --from=caddy:2 /usr/bin/caddy /usr/bin/caddy
 
 ARG PORT
-ENV PATH="/app/.venv/bin:$PATH" PORT=$PORT REFLEX_REDIS_URL=redis://localhost PYTHONUNBUFFERED=1
+# Una sola instancia y sin Redis (architecture.md §4.5): el registro de sesiones
+# Realtime y el rate limit viven en memoria del proceso. Si se define
+# REFLEX_REDIS_URL, Reflex arranca min(cpu_count*2+1, 8) workers de granian; en
+# el plan Free (0.1 CPU / 512 MB) esos procesos agotan la RAM, mueren y cortan
+# los WebSocket ("Cannot connect to server"). GRANIAN_WORKERS=1 lo fija de forma
+# explícita e independiente de la heurística de CPU del host.
+ENV PATH="/app/.venv/bin:$PATH" PORT=$PORT GRANIAN_WORKERS=1 PYTHONUNBUFFERED=1
 
 WORKDIR /app
-# El usuario necesita ser dueño de /app para que reflex cree .states; Caddy y
-# redis escriben en su HOME/workdir, que resuelven a /app.
+# El usuario necesita ser dueño de /app para que reflex cree .states; Caddy
+# escribe en su HOME/workdir, que resuelve a /app.
 RUN adduser --disabled-password --gecos "" --home /app reflex && chown reflex /app
 COPY --chown=reflex --from=builder /app/.venv .venv
 COPY --chown=reflex --from=builder /app/.web/backend .web/backend
@@ -58,5 +63,4 @@ EXPOSE $PORT
 # no inicia (reflex db migrate no aplica: la app no define db_url en rxconfig).
 CMD if [ -f alembic.ini ]; then alembic upgrade head; fi && \
     caddy start && \
-    redis-server --daemonize yes && \
     exec reflex run --env prod --backend-only
