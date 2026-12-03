@@ -249,13 +249,18 @@ class DiscoverState(rx.State):
         if status != 200:
             self.discover_error = self._error_text(body, status)
             return []
-        if request_id == "groups-more" or request_id == "groups-search":
+        if request_id == "groups-more":
             nuevos = self._parse_groups(body)
             self.groups = [*self.groups, *nuevos]
         else:
+            # La primera página y la búsqueda reemplazan la lista: acumular
+            # dejaría visibles las recomendaciones previas (p. ej. al buscar
+            # un texto sin resultados).
             self.groups = self._parse_groups(body)
         self.groups_cursor = str(body.get("next_cursor") or "")
-        self.has_more_groups = self.groups_cursor != ""
+        self.has_more_groups = (
+            self.groups_cursor != "" and request_id != "groups-search"
+        )
         return []
 
     @rx.event

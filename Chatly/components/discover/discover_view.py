@@ -7,6 +7,7 @@ condicionales con `rx.cond`. Todos los textos en español.
 
 import reflex as rx
 
+from Chatly.components.realtime_bridge import realtime_bridge
 from Chatly.state.discover_state import DiscoverState, GroupCard, PersonCard
 
 
@@ -400,5 +401,8 @@ def discover_page() -> rx.Component:
             spacing="3",
             class_name="chatly-discover",
         ),
+        # Descubrir depende de Presence y de los avisos Realtime: el puente
+        # debe montarse aquí también, no solo en chats y perfil.
+        realtime_bridge(),
         class_name="chatly-discover__shell",
     )

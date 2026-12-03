@@ -46,6 +46,7 @@
   var ingestQueue = [];
   var ingestBusy = false;
   var watchedPresence = {}; // userId -> true (terceros observados en Descubrir)
+  var pendingPresence = []; // ids pedidos antes de que el puente terminara de iniciar
   var MAX_WATCHED_PRESENCE = 20; // límite de canales de terceros simultáneos
 
   function apiBase() {
@@ -154,6 +155,9 @@
           if (activeId) {
             subscribeConversation(activeId);
           }
+        }
+        if (pendingPresence.length) {
+          watchPresence(pendingPresence);
         }
         scheduleRefresh();
         if (typeof done === "function") {
@@ -672,9 +676,16 @@
 
   function attachPresenceHandlers(channel, userId) {
     function sync() {
+      // `presenceState()` se indexa por la clave de presencia (un UUID de
+      // Phoenix), no por user_id: hay que mirar los metadatos de cada entrada.
       var presenceState = channel.presenceState() || {};
-      var entries = presenceState[userId];
-      reportPresence(userId, !!(entries && entries.length > 0));
+      var online = Object.keys(presenceState).some(function (key) {
+        var entries = presenceState[key] || [];
+        return entries.some(function (entry) {
+          return entry && entry.user_id === userId;
+        });
+      });
+      reportPresence(userId, online);
     }
     channel.on("presence", { event: "sync" }, sync);
     channel.on("presence", { event: "join" }, sync);
@@ -682,10 +693,13 @@
   }
 
   function watchPresence(userIds) {
+    pendingPresence = (userIds || []).slice(0, MAX_WATCHED_PRESENCE);
     if (!client || !actorId) {
+      // Descubrir puede pedir la observación antes de que termine el init;
+      // se aplica en cuanto `refreshAuth` fija actorId (ver init).
       return;
     }
-    var wanted = (userIds || []).slice(0, MAX_WATCHED_PRESENCE);
+    var wanted = pendingPresence;
     Object.keys(watchedPresence).forEach(function (userId) {
       if (wanted.indexOf(userId) === -1) {
         var topic = "presence:user:" + userId;
