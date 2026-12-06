@@ -428,7 +428,10 @@ class ConversationState(rx.State):
         self.current_role = role if isinstance(role, str) and role else "user"
         # El admin de plataforma no chatea: las pantallas de chat lo mandan a
         # su centro de administración en cuanto conocen su rol (Iteración 10).
-        if self.current_role == "admin" and self.router.page.raw_path in ("/", "/conversations"):
+        # La ruta llega con barra final al recargar (`/conversations/`), así que
+        # se normaliza antes de comparar.
+        current_path = self.router.page.raw_path.rstrip("/") or "/"
+        if self.current_role == "admin" and current_path in ("/", "/conversations"):
             return rx.redirect("/admin")
         return []
 
