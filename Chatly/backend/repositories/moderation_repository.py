@@ -95,6 +95,7 @@ _RESOLVE_REPORT_SQL = text(
            notas_admin = :notes,
            actualizado_en = now()
      where id = :report_id and estado = 'pending'
+    returning id
     """
 )
 

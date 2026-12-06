@@ -463,3 +463,28 @@ def test_set_user_role_rechaza_la_propia_cuenta() -> None:
 
     with pytest.raises(ForbiddenError):
         asyncio.run(escenario())
+
+
+# ------------------------------------------- invariantes de SQL del repositorio
+# Regresión: `resolve_report` consumía con `.first()` un UPDATE sin `RETURNING`,
+# lo que lanzaba `ResourceClosedError` (500) al descartar un reporte en
+# producción. Toda sentencia cuyo resultado se lee fila a fila debe devolver
+# filas explícitamente.
+
+
+@pytest.mark.parametrize(
+    "statement_name",
+    [
+        "_RESOLVE_REPORT_SQL",
+        "_DEACTIVATE_ACCOUNT_SQL",
+        "_REACTIVATE_ACCOUNT_SQL",
+        "_SET_ROLE_SQL",
+    ],
+)
+def test_las_sentencias_de_escritura_devuelven_filas(statement_name: str) -> None:
+    from Chatly.backend.repositories import moderation_repository as module
+
+    statement = getattr(module, statement_name)
+    sql = str(statement).lower()
+    assert sql.lstrip().startswith("update public."), statement_name
+    assert "returning" in sql, f"{statement_name} se lee con .first() y necesita RETURNING"
