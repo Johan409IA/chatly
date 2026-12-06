@@ -179,6 +179,16 @@ class AdminState(rx.State):
         self.is_loading = False
         return []
 
+    def apply_pending_reports(self, reports: list[dict[str, Any]]) -> None:
+        """Reemplaza la bandeja pendiente con lo empujado por el servidor.
+
+        Lo llama `push_admin_reports` dentro de `App.modify_state` cuando llega
+        un aviso `moderation.report_created`: así el admin ve el reporte nuevo
+        sin refrescar la página. El payload ya viene leído bajo RLS por el
+        backend, no del navegador.
+        """
+        self.pending_reports = self._reports_from(reports)
+
     @staticmethod
     def _reports_from(items: Any) -> list[AdminReportItem]:
         reports: list[AdminReportItem] = []

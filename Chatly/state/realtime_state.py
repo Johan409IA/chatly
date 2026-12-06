@@ -70,8 +70,8 @@ class RealtimeState(rx.State):
                 str(payload.get("conversation_id") or ""),
             )
         elif event == "moderation.report_created":
-            # Aviso del admin (Iteración 10): el banner apunta al centro; el
-            # detalle completo lo trae `GET /api/admin/reports` al abrirlo.
+            # Aviso del admin (Iteración 10): el banner apunta al centro y la
+            # bandeja se rellena por empuje del servidor (`push_admin_reports`).
             self._show(
                 "moderation.report_created",
                 "Nuevo mensaje reportado. Revísalo en Administración.",

@@ -30,6 +30,7 @@ from Chatly.backend.schemas.realtime import (
     TypingReportBody,
 )
 from Chatly.backend.services.realtime_push import (
+    push_admin_reports,
     push_conversation_update,
     push_discover_invalidations,
     push_notification,
@@ -151,6 +152,10 @@ async def notifications(actor: VerifiedActor, body: NotificationBody) -> Respons
         unpublished = body.payload.get("conversation_id")
         if isinstance(unpublished, str) and unpublished:
             await push_discover_invalidations(actor_id, [], [unpublished])
+    elif body.event == "moderation.report_created":
+        # El admin ve el reporte nuevo sin refrescar: se relee la bandeja bajo
+        # RLS aquí y se empuja a su estado (Iteración 10).
+        await push_admin_reports(actor_id)
     return Response(status_code=204)
 
 

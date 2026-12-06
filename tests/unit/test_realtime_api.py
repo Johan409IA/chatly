@@ -135,6 +135,7 @@ class _Recorder:
     def __init__(self) -> None:
         self.updates: list[dict] = []
         self.notifications: list[tuple[str, dict]] = []
+        self.admin_reloads: list[str] = []
 
 
 @pytest.fixture
@@ -153,6 +154,10 @@ def entorno(monkeypatch) -> TestClient:
     monkeypatch.setattr(
         "Chatly.backend.api.routes.realtime.push_notification",
         _push_notification(recorder),
+    )
+    monkeypatch.setattr(
+        "Chatly.backend.api.routes.realtime.push_admin_reports",
+        _push_admin_reports(recorder),
     )
 
     registry = RealtimeRegistry()
@@ -187,6 +192,14 @@ def _push_conversation(recorder: _Recorder):
 def _push_notification(recorder: _Recorder):
     async def _push(user_id: str, event: str, payload: dict) -> int:
         recorder.notifications.append((event, payload))
+        return 1
+
+    return _push
+
+
+def _push_admin_reports(recorder: _Recorder):
+    async def _push(user_id: str) -> int:
+        recorder.admin_reloads.append(user_id)
         return 1
 
     return _push
@@ -358,6 +371,23 @@ def test_notifications_de_revocacion_quita_la_conversacion(
     updates = entorno.recorder.updates  # type: ignore[attr-defined]
     assert updates[0]["remove"] is True
     assert updates[0]["conversation_id"] == str(_CONVERSACION_ID)
+
+
+def test_notifications_de_moderacion_recarga_la_bandeja(
+    entorno: TestClient,
+) -> None:
+    """El aviso de moderación relee la bandeja sin refrescar la página."""
+    response = entorno.post(
+        "/api/realtime/notifications",
+        json={
+            "event": "moderation.report_created",
+            "payload": {"report_id": str(uuid4())},
+        },
+        headers=_HEADERS,
+    )
+
+    assert response.status_code == 204
+    assert entorno.recorder.admin_reloads == [str(_ACTOR_ID)]  # type: ignore[attr-defined]
 
 
 def test_typing_empuja_los_nombres_resueltos(entorno: TestClient) -> None:
