@@ -547,7 +547,7 @@ Errores: `forbidden`, `not_found`.
 | `keep_history` | Cierra la membresía y conserva el historial en solo lectura (Q21) |
 | `hide` | Cierra la membresía y oculta la conversación para el usuario (Q30) |
 
-- Si el que sale es administrador, la administración pasa al integrante activo con mayor antigüedad (Q21, Q47).
+- Si el que sale es administrador, la administración pasa al integrante activo con mayor antigüedad (Q21, Q47). La cesión la hace `app.transfer_group_admin` (migración 0021, `SECURITY DEFINER`): cierra la membresía del saliente, actualiza `administrador_id` y promueve al sucesor; el trigger `proteger_periodo_membresia` solo autoriza ese salto `member → admin` en este escenario.
 - Si es el último integrante, la conversación se archiva y se cierran las encuestas abiertas (Q45, Q63).
 - Respuesta `200`:
 
