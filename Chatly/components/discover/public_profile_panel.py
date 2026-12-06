@@ -35,16 +35,46 @@ def _panel_body() -> rx.Component:
             PublicProfileState.is_loading,
             rx.center(rx.spinner(size="3"), padding="2rem"),
             rx.vstack(
+                # Avatar público (Iteración 11): el estado ya lo cargaba pero
+                # no se pintaba; sin foto, iniciales.
+                rx.box(
+                    rx.cond(
+                        PublicProfileState.profile_avatar_url != "",
+                        rx.image(
+                            src=PublicProfileState.profile_avatar_url,
+                            alt="",
+                            width="72px",
+                            height="72px",
+                            object_fit="cover",
+                            border_radius="50%",
+                        ),
+                        rx.text(
+                            PublicProfileState.profile_initials,
+                            class_name="chatly-profile__avatar-fallback",
+                        ),
+                    ),
+                    class_name="chatly-discover__avatar chatly-discover__avatar--profile",
+                ),
                 rx.text(PublicProfileState.profile_name, class_name="chatly-discover__name"),
                 rx.text(
                     "@" + PublicProfileState.profile_alias,
                     class_name="chatly-discover__count",
                 ),
                 rx.cond(
-                    PublicProfileState.profile_age > 0,
+                    (PublicProfileState.profile_age > 0)
+                    | (PublicProfileState.profile_gender != ""),
                     rx.text(
-                        PublicProfileState.profile_age.to_string()
-                        + " años · "
+                        rx.cond(
+                            PublicProfileState.profile_age > 0,
+                            PublicProfileState.profile_age.to_string() + " años",
+                            "",
+                        )
+                        + rx.cond(
+                            (PublicProfileState.profile_age > 0)
+                            & (PublicProfileState.profile_gender != ""),
+                            " · ",
+                            "",
+                        )
                         + PublicProfileState.profile_gender,
                         class_name="chatly-discover__count",
                     ),

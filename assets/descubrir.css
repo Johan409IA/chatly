@@ -295,10 +295,102 @@
 }
 
 /* Selector de intereses del grupo y bandeja del administrador. */
-.chatly-discover__tag--selected {
-  background: rgba(61, 139, 255, 0.35);
+.chatly-discover__tag--selected,
+.chatly-discover__tag--selected:hover {
+  /* Selección inconfundible (Iteración 11): mismo patrón que perfil y
+     registro (gradiente + anillo + glow + escala). */
+  background: linear-gradient(180deg, #3d8bff, #2f74e0);
   border-color: #3d8bff;
   color: #ffffff;
+  font-weight: 700;
+  box-shadow:
+    0 0 0 2px rgba(61, 139, 255, 0.25),
+    0 0 18px rgba(61, 139, 255, 0.4);
+  transform: scale(1.05);
+}
+
+.chatly-discover__tag {
+  transition:
+    background 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease,
+    box-shadow 160ms ease,
+    transform 160ms ease;
+}
+
+/* Avatar del panel de perfil público (Iteración 11). */
+.chatly-discover__avatar--profile {
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: rgba(61, 139, 255, 0.18);
+  border: 1px solid rgba(61, 139, 255, 0.4);
+}
+
+.chatly-discover__avatar--profile .chatly-profile__avatar-fallback {
+  color: #bcd4ff;
+  font-size: 1.4rem;
+  font-weight: 700;
+}
+
+/* Responsive de Descubrir (Iteración 11): tarjetas, buscador y modal. */
+@media (max-width: 720px) {
+  .chatly-discover {
+    padding: 1rem;
+  }
+
+  .chatly-discover__card,
+  .chatly-discover__detail {
+    padding: 0.9rem;
+  }
+
+  .chatly-discover__people-card,
+  .chatly-discover__group-card {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.6rem;
+  }
+
+  .chatly-discover__modal {
+    padding: 0.75rem;
+  }
+
+  .chatly-discover__modal .chatly-discover__detail {
+    width: min(480px, 100%);
+    max-height: 88%;
+  }
+}
+
+@media (max-width: 480px) {
+  .chatly-discover {
+    padding: 0.75rem;
+  }
+
+  .chatly-discover__title {
+    font-size: 1.15rem;
+  }
+
+  /* El perfil público ocupa todo el panel del chat en móvil. */
+  .chatly-discover__modal {
+    padding: 0;
+    align-items: stretch;
+  }
+
+  .chatly-discover__modal .chatly-discover__detail {
+    width: 100%;
+    max-height: 100%;
+    height: 100%;
+    border-radius: 0;
+    overflow-y: auto;
+  }
+
+  .chatly-discover__avatar--profile {
+    width: 64px;
+    height: 64px;
+  }
 }
 
 .chatly-discover__request-row {

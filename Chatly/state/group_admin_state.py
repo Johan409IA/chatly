@@ -42,6 +42,16 @@ class CatalogInterest:
     name: str
 
 
+@dataclass(frozen=True)
+class AddMemberCandidate:
+    """Resultado de búsqueda para añadir un integrante (Iteración 11)."""
+
+    id: str
+    display_name: str
+    alias: str
+    initials: str
+
+
 class GroupAdminState(rx.State):
     """Panel del administrador en la información del grupo."""
 
@@ -58,6 +68,21 @@ class GroupAdminState(rx.State):
     admin_error: str = ""
     admin_message: str = ""
 
+    # Edición de la info del grupo (Iteración 11): nombre, descripción e
+    # intereses sin pasar por el flujo de publicación.
+    group_name: str = ""
+    group_name_draft: str = ""
+    # Confirmaciones duras: expulsar integrante o salir del grupo.
+    confirm_kind: str = ""  # "" | "kick" | "leave"
+    confirm_target: str = ""
+    confirm_name: str = ""
+    # Añadir integrante: buscador dentro del panel.
+    is_add_open: bool = False
+    add_query: str = ""
+    add_results: list[AddMemberCandidate] = []
+    is_searching_add: bool = False
+    is_working: bool = False
+
     @rx.var
     def has_requests(self) -> bool:
         return len(self.requests) > 0
@@ -70,6 +95,12 @@ class GroupAdminState(rx.State):
     def selection_ids_text(self) -> str:
         return ",".join(self.selected_interest_ids)
 
+    @rx.var
+    def selected_interest_names(self) -> list[str]:
+        """Nombres de los intereses del grupo para el resumen del panel."""
+        by_id = {item.id: item.name for item in self.catalog}
+        return [by_id[item] for item in self.selected_interest_ids if item in by_id]
+
     def _reset(self) -> None:
         self.conversation_id = ""
         self.is_admin = False
@@ -79,6 +110,14 @@ class GroupAdminState(rx.State):
         self.requests = []
         self.admin_error = ""
         self.admin_message = ""
+        self.group_name = ""
+        self.group_name_draft = ""
+        self.confirm_kind = ""
+        self.confirm_target = ""
+        self.confirm_name = ""
+        self.is_add_open = False
+        self.add_query = ""
+        self.add_results = []
 
     # ------------------------------------------------------------------
     # Carga del panel
@@ -121,13 +160,18 @@ class GroupAdminState(rx.State):
         )
         self.is_discoverable = bool(body.get("is_discoverable"))
         self.description = str(body.get("description") or "")
+        self.group_name = str(body.get("name") or "")
+        if not self.is_add_open:
+            self.group_name_draft = self.group_name
         self.selected_interest_ids = [
             str(i.get("id")) for i in (body.get("interests") or []) if isinstance(i, dict)
         ]
         if not self.is_admin:
             self.requests = []
             self.is_loading = False
-            return []
+            # El catálogo también alimenta el resumen de intereses de la info
+            # del grupo para cualquier integrante (Iteración 11).
+            return [GroupAdminState.load_catalog()]
         return [
             rx.call_script(
                 fetch_script(
@@ -327,6 +371,230 @@ class GroupAdminState(rx.State):
             return []
         self.admin_message = "Solicitud resuelta."
         return GroupAdminState.load_panel(self.conversation_id)
+
+    # ------------------------------------------------------------------
+    # Edición de la info del grupo (Iteración 11, §7.5)
+    # ------------------------------------------------------------------
+
+    @rx.event
+    def set_group_name_draft(self, value: str) -> None:
+        self.group_name_draft = value
+        self.admin_error = ""
+
+    @rx.event
+    def save_group_changes(self) -> list[rx.event.EventSpec] | None:
+        """Guarda nombre, descripción e intereses con `PATCH /api/conversations/{id}`."""
+        if not self.conversation_id or not self.is_admin or self.is_saving:
+            return None
+        self.is_saving = True
+        self.admin_error = ""
+        self.admin_message = ""
+        return rx.call_script(
+            fetch_script(
+                f"/api/conversations/{quote(self.conversation_id, safe='')}",
+                method="PATCH",
+                payload={
+                    "name": self.group_name_draft.strip(),
+                    "description": self.description.strip(),
+                    "interest_ids": self.selected_interest_ids,
+                },
+                request_id=f"update-{self.conversation_id}",
+            ),
+            callback=GroupAdminState.handle_group_update_result,
+        )
+
+    @rx.event
+    def handle_group_update_result(self, result: Any) -> list[rx.event.EventSpec]:
+        status, body, _ = parse_response(result)
+        self.is_saving = False
+        if status == 401:
+            return rx.redirect("/login")
+        if status != 200:
+            self.admin_error = self._error_text(body, status)
+            return []
+        self.group_name = str(body.get("name") or self.group_name)
+        self.group_name_draft = self.group_name
+        self.description = str(body.get("description") or "")
+        self.selected_interest_ids = [
+            str(i.get("id")) for i in (body.get("interests") or []) if isinstance(i, dict)
+        ]
+        self.admin_message = "Grupo actualizado."
+        from Chatly.state.conversation_state import ConversationState
+
+        return [ConversationState.load_conversation_detail()]
+
+    # ------------------------------------------------------------------
+    # Integrantes: expulsar, añadir y salir (Iteración 11, §7.6–§7.8)
+    # ------------------------------------------------------------------
+
+    @rx.event
+    def ask_kick(self, user_id: str, display_name: str) -> None:
+        """Pide confirmación antes de expulsar a un integrante."""
+        self.confirm_kind = "kick"
+        self.confirm_target = user_id
+        self.confirm_name = display_name
+        self.admin_error = ""
+
+    @rx.event
+    def ask_leave(self) -> None:
+        """Pide confirmación antes de salir del grupo."""
+        self.confirm_kind = "leave"
+        self.confirm_target = ""
+        self.confirm_name = ""
+        self.admin_error = ""
+
+    @rx.event
+    def cancel_confirm(self) -> None:
+        self.confirm_kind = ""
+        self.confirm_target = ""
+        self.confirm_name = ""
+
+    @rx.event
+    def confirm_kick(self) -> rx.event.EventSpec | None:
+        """Expulsa al integrante confirmado (`DELETE .../members/{user_id}`)."""
+        if not self.conversation_id or not self.confirm_target:
+            return None
+        user_id = self.confirm_target
+        self.confirm_kind = ""
+        self.confirm_target = ""
+        self.admin_error = ""
+        return rx.call_script(
+            fetch_script(
+                f"/api/conversations/{quote(self.conversation_id, safe='')}"
+                f"/members/{quote(user_id, safe='')}",
+                method="DELETE",
+                request_id=f"kick-{user_id}",
+            ),
+            callback=GroupAdminState.handle_member_action_result,
+        )
+
+    @rx.event
+    def open_add_member(self) -> None:
+        self.is_add_open = True
+        self.add_query = ""
+        self.add_results = []
+        self.admin_error = ""
+
+    @rx.event
+    def close_add_member(self) -> None:
+        self.is_add_open = False
+        self.add_query = ""
+        self.add_results = []
+
+    @rx.event
+    def set_add_query(self, value: str) -> None:
+        self.add_query = value
+
+    @rx.event
+    def search_add_candidates(self) -> rx.event.EventSpec | None:
+        """Busca personas por alias para añadirlas al grupo (§6.1)."""
+        query = self.add_query.strip()
+        if len(query) < 2:
+            self.add_results = []
+            return None
+        self.is_searching_add = True
+        self.admin_error = ""
+        return rx.call_script(
+            fetch_script(
+                f"/api/users/search?q={quote(query)}",
+                request_id=f"add-search-{self.conversation_id}",
+            ),
+            callback=GroupAdminState.handle_add_search_result,
+        )
+
+    @rx.event
+    def handle_add_search_result(self, result: Any) -> list[rx.event.EventSpec]:
+        status, body, _ = parse_response(result)
+        self.is_searching_add = False
+        if status != 200:
+            self.admin_error = self._error_text(body, status)
+            self.add_results = []
+            return []
+        parsed: list[AddMemberCandidate] = []
+        for item in body.get("results") or []:
+            if not isinstance(item, dict) or not item.get("id"):
+                continue
+            name = str(item.get("display_name") or "").strip() or "Usuario"
+            partes = [parte for parte in name.split() if parte]
+            initials = (
+                (partes[0][0] + partes[1][0]).upper()
+                if len(partes) >= 2
+                else (name[:2].upper() or "US")
+            )
+            parsed.append(
+                AddMemberCandidate(
+                    id=str(item["id"]),
+                    display_name=name,
+                    alias=str(item.get("alias") or ""),
+                    initials=initials,
+                )
+            )
+        self.add_results = parsed
+        return []
+
+    @rx.event
+    def submit_add_member(self, user_id: str) -> rx.event.EventSpec | None:
+        """Añade al integrante elegido (`POST .../members`)."""
+        if not self.conversation_id or not user_id:
+            return None
+        self.is_working = True
+        self.admin_error = ""
+        return rx.call_script(
+            fetch_script(
+                f"/api/conversations/{quote(self.conversation_id, safe='')}/members",
+                method="POST",
+                payload={"user_id": user_id},
+                request_id=f"add-{user_id}",
+            ),
+            callback=GroupAdminState.handle_member_action_result,
+        )
+
+    @rx.event
+    def handle_member_action_result(self, result: Any) -> list[rx.event.EventSpec]:
+        status, body, _ = parse_response(result)
+        self.is_working = False
+        if status == 401:
+            return rx.redirect("/login")
+        if status not in (200, 201):
+            self.admin_error = self._error_text(body, status)
+            return []
+        self.admin_message = "Integrantes actualizados."
+        self.is_add_open = False
+        self.add_results = []
+        self.add_query = ""
+        from Chatly.state.conversation_state import ConversationState
+
+        return [ConversationState.load_conversation_detail()]
+
+    @rx.event
+    def confirm_leave(self) -> rx.event.EventSpec | None:
+        """Sale del grupo conservando el historial (`POST .../leave`)."""
+        if not self.conversation_id:
+            return None
+        self.confirm_kind = ""
+        self.admin_error = ""
+        return rx.call_script(
+            fetch_script(
+                f"/api/conversations/{quote(self.conversation_id, safe='')}/leave",
+                method="POST",
+                payload={"mode": "keep_history"},
+                request_id=f"leave-{self.conversation_id}",
+            ),
+            callback=GroupAdminState.handle_leave_result,
+        )
+
+    @rx.event
+    def handle_leave_result(self, result: Any) -> list[rx.event.EventSpec]:
+        status, body, _ = parse_response(result)
+        if status == 401:
+            return rx.redirect("/login")
+        if status != 200:
+            self.admin_error = self._error_text(body, status)
+            return []
+        self._reset()
+        from Chatly.state.conversation_state import ConversationState
+
+        return [ConversationState.close_conversation(), ConversationState.load_conversations()]
 
     @staticmethod
     def _error_text(body: dict, status: int) -> str:

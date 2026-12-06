@@ -10,11 +10,13 @@ from Chatly.state.conversation_state import (
     _REACTION_EMOJIS,
     ConversationItem,
     ConversationState,
+    GroupInterestOption,
+    GroupMemberItem,
     MessageItem,
     ReactionItem,
     UserItem,
 )
-from Chatly.state.public_profile_state import PublicProfileState
+from Chatly.state.group_admin_state import AddMemberCandidate, GroupAdminState
 from Chatly.state.realtime_state import RealtimeState
 from Chatly.state.session_state import SessionState
 
@@ -1061,11 +1063,12 @@ def _active_conversation() -> rx.Component:
                 ),
             ),
             rx.vstack(
-                # Perfil público desde el encabezado (§A): disponible en el
-                # chat abierto desde Descubrir/búsqueda, donde el estado
-                # conoce al destinatario.
+                # Perfil público desde el encabezado (§A): el peer se resuelve
+                # del detalle del chat directo (Iteración 11), así que el botón
+                # funciona en cualquier conversación de la bandeja; en grupos
+                # el nombre abre la información del grupo.
                 rx.cond(
-                    ConversationState.selected_recipient_id != "",
+                    ConversationState.has_peer | (ConversationState.selected_recipient_id != ""),
                     rx.button(
                         rx.cond(
                             ConversationState.selected_conversation_id != "",
@@ -1076,17 +1079,26 @@ def _active_conversation() -> rx.Component:
                         variant="ghost",
                         type="button",
                         aria_label="Ver perfil público",
-                        on_click=PublicProfileState.load_profile(
-                            ConversationState.selected_recipient_id
-                        ),
+                        on_click=ConversationState.open_current_profile,
                     ),
-                    rx.text(
-                        rx.cond(
-                            ConversationState.selected_conversation_id != "",
+                    rx.cond(
+                        ConversationState.is_group_chat,
+                        rx.button(
                             ConversationState.selected_conversation_name,
-                            ConversationState.selected_recipient_name,
+                            class_name="chatly-chat__active-name",
+                            variant="ghost",
+                            type="button",
+                            aria_label="Ver información del grupo",
+                            on_click=ConversationState.toggle_info_panel,
                         ),
-                        class_name="chatly-chat__active-name",
+                        rx.text(
+                            rx.cond(
+                                ConversationState.selected_conversation_id != "",
+                                ConversationState.selected_conversation_name,
+                                ConversationState.selected_recipient_name,
+                            ),
+                            class_name="chatly-chat__active-name",
+                        ),
                     ),
                 ),
                 rx.text(
@@ -1094,9 +1106,14 @@ def _active_conversation() -> rx.Component:
                         ConversationState.typing_names.length() > 0,
                         ConversationState.typing_names[0] + " está escribiendo…",
                         rx.cond(
-                            ConversationState.selected_conversation_id != "",
-                            "Conversación de Chatly",
-                            "Chat nuevo: el primer mensaje inicia la conversación",
+                            ConversationState.is_group_chat,
+                            ConversationState.selected_conversation_members_count.to_string()
+                            + " integrantes",
+                            rx.cond(
+                                ConversationState.selected_conversation_id != "",
+                                "Conversación de Chatly",
+                                "Chat nuevo: el primer mensaje inicia la conversación",
+                            ),
                         ),
                     ),
                     class_name=rx.cond(
@@ -1241,9 +1258,338 @@ def _active_conversation() -> rx.Component:
     )
 
 
+def _member_row(member: GroupMemberItem) -> rx.Component:
+    """Integrante del grupo con acción de expulsión para el admin (Iter. 11)."""
+    is_me = member.user_id == SessionState.actor_id
+    confirming = (GroupAdminState.confirm_kind == "kick") & (
+        GroupAdminState.confirm_target == member.user_id
+    )
+    return rx.vstack(
+        rx.hstack(
+            _avatar(member.initials, member.avatar_url, "2.25rem"),
+            rx.vstack(
+                rx.hstack(
+                    rx.text(member.display_name, class_name="chatly-chat__info-name"),
+                    rx.cond(
+                        member.role == "admin",
+                        rx.badge("Admin", variant="soft", size="1"),
+                        rx.fragment(),
+                    ),
+                    rx.cond(
+                        is_me,
+                        rx.text("tú", class_name="chatly-chat__info-copy"),
+                        rx.fragment(),
+                    ),
+                    spacing="2",
+                    align="center",
+                    wrap="wrap",
+                ),
+                rx.text("@" + member.alias, class_name="chatly-chat__info-copy"),
+                spacing="0",
+                align="start",
+            ),
+            rx.spacer(),
+            rx.cond(
+                GroupAdminState.is_admin & ~is_me,
+                rx.tooltip(
+                    rx.button(
+                        rx.icon("user_minus", size=14),
+                        on_click=GroupAdminState.ask_kick(member.user_id, member.display_name),
+                        variant="ghost",
+                        size="1",
+                        type="button",
+                        aria_label="Expulsar a " + member.display_name,
+                    ),
+                    content="Expulsar",
+                ),
+                rx.fragment(),
+            ),
+            width="100%",
+            align="center",
+            spacing="2",
+        ),
+        rx.cond(
+            confirming,
+            rx.hstack(
+                rx.text(
+                    "¿Expulsar a " + member.display_name + "?",
+                    class_name="chatly-chat__info-copy",
+                ),
+                rx.button(
+                    "Expulsar",
+                    on_click=GroupAdminState.confirm_kick,
+                    color_scheme="red",
+                    variant="solid",
+                    size="1",
+                    type="button",
+                ),
+                rx.button(
+                    "Cancelar",
+                    on_click=GroupAdminState.cancel_confirm,
+                    variant="ghost",
+                    size="1",
+                    type="button",
+                ),
+                spacing="2",
+                align="center",
+                wrap="wrap",
+            ),
+            rx.fragment(),
+        ),
+        width="100%",
+        align="start",
+        spacing="1",
+    )
+
+
+def _add_candidate_row(candidate: AddMemberCandidate) -> rx.Component:
+    """Resultado de búsqueda con botón para añadirlo al grupo."""
+    return rx.hstack(
+        _avatar(candidate.initials, "", "2rem"),
+        rx.vstack(
+            rx.text(candidate.display_name, class_name="chatly-chat__info-name"),
+            rx.text("@" + candidate.alias, class_name="chatly-chat__info-copy"),
+            spacing="0",
+            align="start",
+        ),
+        rx.spacer(),
+        rx.button(
+            "Añadir",
+            on_click=GroupAdminState.submit_add_member(candidate.id),
+            disabled=GroupAdminState.is_working,
+            variant="soft",
+            size="1",
+            type="button",
+        ),
+        width="100%",
+        align="center",
+        spacing="2",
+    )
+
+
+def _add_member_panel() -> rx.Component:
+    """Buscador inline para incorporar integrantes (§7.6, Iteración 11)."""
+    return rx.vstack(
+        rx.hstack(
+            rx.input(
+                placeholder="Buscar por alias (2+ caracteres)",
+                value=GroupAdminState.add_query,
+                on_change=GroupAdminState.set_add_query,
+                class_name="chatly-chat__report-input",
+                aria_label="Buscar persona para añadir al grupo",
+            ),
+            rx.button(
+                "Buscar",
+                on_click=GroupAdminState.search_add_candidates,
+                disabled=GroupAdminState.is_searching_add,
+                variant="soft",
+                size="1",
+                type="button",
+            ),
+            spacing="2",
+            width="100%",
+        ),
+        rx.cond(
+            GroupAdminState.is_searching_add,
+            rx.spinner(size="2"),
+            rx.fragment(),
+        ),
+        rx.cond(
+            GroupAdminState.add_results.length() > 0,
+            rx.vstack(
+                rx.foreach(GroupAdminState.add_results, _add_candidate_row),
+                spacing="2",
+                width="100%",
+            ),
+            rx.fragment(),
+        ),
+        rx.button(
+            "Cerrar búsqueda",
+            on_click=GroupAdminState.close_add_member,
+            variant="ghost",
+            size="1",
+            type="button",
+        ),
+        align="start",
+        spacing="2",
+        width="100%",
+    )
+
+
+def _members_section() -> rx.Component:
+    """Lista de integrantes + añadir/expulsar/salir (Iteración 11)."""
+    return rx.vstack(
+        rx.hstack(
+            rx.text("Integrantes", class_name="chatly-chat__info-section-title"),
+            rx.spacer(),
+            rx.cond(
+                GroupAdminState.is_admin,
+                rx.button(
+                    rx.icon("user_plus", size=14),
+                    "Añadir",
+                    on_click=GroupAdminState.open_add_member,
+                    variant="soft",
+                    size="1",
+                    type="button",
+                ),
+                rx.fragment(),
+            ),
+            width="100%",
+            align="center",
+        ),
+        rx.cond(
+            GroupAdminState.is_add_open,
+            _add_member_panel(),
+            rx.fragment(),
+        ),
+        rx.cond(
+            ConversationState.has_group_members,
+            rx.vstack(
+                rx.foreach(ConversationState.group_members, _member_row),
+                spacing="3",
+                width="100%",
+            ),
+            rx.text("Cargando integrantes…", class_name="chatly-chat__info-copy"),
+        ),
+        rx.cond(
+            GroupAdminState.confirm_kind == "leave",
+            rx.vstack(
+                rx.text(
+                    "¿Salir del grupo? Conservarás el historial visible.",
+                    class_name="chatly-chat__info-copy",
+                ),
+                rx.hstack(
+                    rx.button(
+                        "Salir del grupo",
+                        on_click=GroupAdminState.confirm_leave,
+                        color_scheme="red",
+                        variant="solid",
+                        size="1",
+                        type="button",
+                    ),
+                    rx.button(
+                        "Cancelar",
+                        on_click=GroupAdminState.cancel_confirm,
+                        variant="ghost",
+                        size="1",
+                        type="button",
+                    ),
+                    spacing="2",
+                    align="center",
+                ),
+                align="start",
+                spacing="1",
+                width="100%",
+            ),
+            rx.button(
+                "Salir del grupo",
+                on_click=GroupAdminState.ask_leave,
+                variant="ghost",
+                color_scheme="red",
+                size="1",
+                type="button",
+            ),
+        ),
+        align="start",
+        spacing="2",
+        width="100%",
+        class_name="chatly-chat__info-card",
+    )
+
+
+def _group_summary() -> rx.Component:
+    """Descripción e intereses del grupo para cualquier integrante."""
+    return rx.vstack(
+        rx.text("Detalles", class_name="chatly-chat__info-section-title"),
+        rx.cond(
+            GroupAdminState.description != "",
+            rx.text(GroupAdminState.description, class_name="chatly-chat__info-copy"),
+            rx.text("Sin descripción todavía.", class_name="chatly-chat__info-copy"),
+        ),
+        rx.cond(
+            GroupAdminState.selected_interest_names.length() > 0,
+            rx.hstack(
+                rx.foreach(
+                    GroupAdminState.selected_interest_names,
+                    lambda name: rx.badge(name, variant="soft", size="1"),
+                ),
+                wrap="wrap",
+                spacing="2",
+            ),
+            rx.text("Sin intereses asignados.", class_name="chatly-chat__info-copy"),
+        ),
+        align="start",
+        spacing="2",
+        width="100%",
+        class_name="chatly-chat__info-card",
+    )
+
+
+def _direct_chat_info() -> rx.Component:
+    """Info de un chat directo: peer con acceso a su perfil público."""
+    return rx.vstack(
+        rx.text("Perfil", class_name="chatly-chat__info-section-title"),
+        rx.cond(
+            ConversationState.has_peer,
+            rx.vstack(
+                rx.text(
+                    "Conversa con " + ConversationState.peer_name,
+                    class_name="chatly-chat__info-copy",
+                ),
+                rx.text("@" + ConversationState.peer_alias, class_name="chatly-chat__info-copy"),
+                rx.button(
+                    "Ver perfil completo",
+                    on_click=ConversationState.open_current_profile,
+                    variant="soft",
+                    size="1",
+                    type="button",
+                ),
+                align="start",
+                spacing="2",
+            ),
+            rx.cond(
+                ConversationState.selected_recipient_id != "",
+                rx.vstack(
+                    rx.button(
+                        "Ver perfil de " + ConversationState.selected_recipient_name,
+                        on_click=ConversationState.open_current_profile,
+                        variant="soft",
+                        size="1",
+                        type="button",
+                    ),
+                    align="start",
+                    spacing="2",
+                ),
+                rx.text(
+                    "El perfil del contacto aparecerá cuando el chat tenga historial.",
+                    class_name="chatly-chat__info-copy",
+                ),
+            ),
+        ),
+        align="start",
+        spacing="2",
+        width="100%",
+        class_name="chatly-chat__info-card",
+    )
+
+
 def _conversation_info() -> rx.Component:
     return rx.box(
-        rx.text("Información", class_name="chatly-chat__info-title"),
+        rx.hstack(
+            rx.text("Información", class_name="chatly-chat__info-title"),
+            rx.spacer(),
+            # En pantallas estrechas la info vive en un drawer: este botón la cierra.
+            rx.button(
+                rx.icon("x", size=16),
+                on_click=ConversationState.close_info_panel,
+                class_name="chatly-chat__info-close",
+                variant="ghost",
+                type="button",
+                aria_label="Cerrar información",
+            ),
+            width="100%",
+            align="center",
+        ),
         rx.cond(
             ConversationState.has_selected_chat,
             rx.vstack(
@@ -1277,16 +1623,17 @@ def _conversation_info() -> rx.Component:
                     ),
                     rx.fragment(),
                 ),
-                rx.box(
-                    rx.text("Detalles", class_name="chatly-chat__info-section-title"),
-                    rx.text(
-                        "La lista de integrantes y la descripción aparecerán aquí "
-                        "cuando estén disponibles en el servidor.",
-                        class_name="chatly-chat__info-copy",
+                rx.cond(
+                    ConversationState.is_group_chat,
+                    rx.vstack(
+                        _group_summary(),
+                        _members_section(),
+                        group_admin_panel(),
+                        spacing="3",
+                        width="100%",
                     ),
-                    class_name="chatly-chat__info-card",
+                    _direct_chat_info(),
                 ),
-                group_admin_panel(),
                 class_name="chatly-chat__info-content",
                 align="center",
                 spacing="3",
@@ -1297,7 +1644,11 @@ def _conversation_info() -> rx.Component:
                 class_name="chatly-chat__info-copy",
             ),
         ),
-        class_name="chatly-chat__info",
+        class_name=rx.cond(
+            ConversationState.is_info_open,
+            "chatly-chat__info chatly-chat__info--open",
+            "chatly-chat__info",
+        ),
     )
 
 
@@ -1428,6 +1779,22 @@ def _group_member_results() -> rx.Component:
     )
 
 
+def _group_interest_chip(interest: GroupInterestOption) -> rx.Component:
+    """Interés seleccionable del compositor de grupos (máx. 5, Iteración 11)."""
+    return rx.button(
+        interest.name,
+        on_click=ConversationState.toggle_group_interest(interest.id),
+        class_name=rx.cond(
+            ConversationState.group_selected_interest_ids.contains(interest.id),
+            "chatly-discover__tag chatly-discover__tag--selected",
+            "chatly-discover__tag",
+        ),
+        variant="ghost",
+        type="button",
+        size="1",
+    )
+
+
 def group_composer() -> rx.Component:
     """Modal de creación de grupo (§7.3): nombre + integrantes (3–10 contándote)."""
     return rx.cond(
@@ -1479,6 +1846,30 @@ def group_composer() -> rx.Component:
                     rx.hstack(
                         rx.foreach(ConversationState.group_selected_members, _group_member_chip),
                         class_name="chatly-group-composer__chips",
+                        wrap="wrap",
+                        spacing="1",
+                        width="100%",
+                    ),
+                    rx.fragment(),
+                ),
+                rx.hstack(
+                    rx.text("Intereses", class_name="chatly-group-composer__hint"),
+                    rx.spacer(),
+                    rx.text(
+                        ConversationState.group_interests_count_text,
+                        class_name="chatly-group-composer__count",
+                    ),
+                    width="100%",
+                    align="center",
+                    spacing="2",
+                ),
+                rx.cond(
+                    ConversationState.group_interest_catalog.length() > 0,
+                    rx.hstack(
+                        rx.foreach(
+                            ConversationState.group_interest_catalog,
+                            _group_interest_chip,
+                        ),
                         wrap="wrap",
                         spacing="1",
                         width="100%",
@@ -1555,8 +1946,16 @@ def chat_interface() -> rx.Component:
         _conversation_info(),
         group_composer(),
         class_name=rx.cond(
-            ConversationState.has_selected_chat,
-            "chatly-chat chatly-chat--conversation-open",
-            "chatly-chat",
+            ConversationState.is_info_open,
+            rx.cond(
+                ConversationState.has_selected_chat,
+                "chatly-chat chatly-chat--conversation-open chatly-chat--info-open",
+                "chatly-chat chatly-chat--info-open",
+            ),
+            rx.cond(
+                ConversationState.has_selected_chat,
+                "chatly-chat chatly-chat--conversation-open",
+                "chatly-chat",
+            ),
         ),
     )

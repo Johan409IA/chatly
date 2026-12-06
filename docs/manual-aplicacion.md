@@ -271,10 +271,20 @@ Chatly maneja dos tipos de conversación:
 
 #### Conversación grupal
 
-- Se crea con nombre y participantes.
+- Se crea con nombre y participantes; opcionalmente, intereses (0–5) que describen la temática del grupo.
 - El creador es el administrador inicial.
 - Mínimo al crear: 3 integrantes incluyendo al creador.
 - Máximo: 10 integrantes incluyendo al creador.
+
+#### Gestión del grupo (Iteración 11)
+
+La información del grupo se abre desde el encabezado del chat (nombre del grupo) o desde el panel lateral de información:
+
+- **Lista de integrantes** visible para todos, con foto o iniciales y la insignia «Admin».
+- **Administrador del grupo:** puede editar nombre, descripción e intereses sin publicar el grupo, añadir integrantes por alias, expulsar a cualquier miembro (con confirmación) y publicar o dejar de publicar el grupo en Descubrir.
+- **Cualquier integrante:** puede salir del grupo (con confirmación); conserva el historial visible.
+- Al expulsar a alguien, la persona recibe el aviso de acceso revocado y deja de ver los mensajes posteriores.
+- En móvil, el panel de información se abre como panel deslizante desde el encabezado del grupo.
 
 ### 3.9 Mensajes
 

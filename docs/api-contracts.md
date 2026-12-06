@@ -502,11 +502,18 @@ Detalle con integrantes, roles, administrador actual, estado de archivo y mi mem
 
 ### 7.5 `PATCH /api/conversations/{id}`
 
+Edita la información del grupo **sin tocar su descubribilidad** (Iteración 11). Todo opcional, pero al menos un campo:
+
 ```json
-{ "name": "Nuevo nombre" }
+{
+  "name": "Nuevo nombre",
+  "description": "Descripción del grupo (10–300)",
+  "interest_ids": ["uuid", "uuid"]
+}
 ```
 
-Solo el administrador activo (Q46). Reglas de nombre de Q87. Respuesta `200` con el detalle.
+Solo el administrador activo (Q46). Reglas de nombre de Q87; la descripción exige 10–300 caracteres y los intereses 1–5 activos del catálogo, las mismas reglas que `PUT .../discoverability` (la validación vive una sola vez en el repositorio). Cambiar el nombre genera el mensaje de sistema `name_changed`; cada cambio real se audita. Respuesta `200` con el detalle.
+Errores: `validation_error` (ningún campo o nombre fuera de rango), `invalid_discovery_profile` (descripción o intereses fuera de rango), `forbidden` (no es admin del grupo), `not_found`.
 
 ### 7.6 `POST /api/conversations/{id}/members`
 

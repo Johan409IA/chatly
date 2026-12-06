@@ -501,8 +501,13 @@ class ConversationRepository:
 
     _GROUP_STATE_SQL = text(
         """
-        select c.id, c.tipo, c.nombre, c.archivada,
-               app.is_active_admin(c.id) as es_admin
+        select c.id, c.tipo, c.nombre, c.descripcion, c.archivada,
+               app.is_active_admin(c.id) as es_admin,
+               coalesce((
+                   select array_agg(ic.interes_id::text order by ic.interes_id)
+                   from public.intereses_conversacion ic
+                   where ic.conversacion_id = c.id
+               ), '{}') as intereses
         from public.conversaciones c
         where c.id = :conversation_id and c.eliminado_en is null
         """
@@ -570,7 +575,12 @@ class ConversationRepository:
         return row
 
     async def create_group(
-        self, actor_id: str, name: str, member_ids: list[str]
+        self,
+        actor_id: str,
+        name: str,
+        member_ids: list[str],
+        *,
+        interest_ids: list[str] | None = None,
     ) -> ConversationDetail:
         """Crea el grupo con 3–10 integrantes; el creador es admin (§7.3).
 
@@ -643,6 +653,16 @@ class ConversationRepository:
                 "conversation_created",
                 {"creado_por": str(actor), "nombre": clean_name},
             )
+            selected = list(dict.fromkeys(interest_ids or []))
+            if selected:
+                if not 1 <= len(selected) <= 5:
+                    raise DomainError(
+                        ErrorCode.INVALID_DISCOVERY_PROFILE,
+                        "Elige entre 1 y 5 intereses para el grupo.",
+                        status_code=422,
+                    )
+                await self._validate_group_interests(session, selected)
+                await self._replace_group_interests(session, conversation_id, selected)
             detail = await self._load_detail(session, actor, conversation_id)
         assert detail is not None
         return await _resolve_detail_avatars(detail)
@@ -669,6 +689,133 @@ class ConversationRepository:
             detail = await self._load_detail(session, actor, conversation)
         assert detail is not None
         return await _resolve_detail_avatars(detail)
+
+    async def update_group(
+        self,
+        actor_id: str,
+        conversation_id: str,
+        *,
+        name: str | None = None,
+        description: str | None = None,
+        interest_ids: list[str] | None = None,
+    ) -> ConversationDetail:
+        """Edita nombre, descripción e intereses sin tocar descubribilidad (§7.5).
+
+        Iteración 11: la edición deja de requerir pasar por el flujo de
+        publicación. Reutiliza las reglas de `set_discoverability` (descripción
+        10–300, 1–5 intereses activos) desde los mismos helpers para que la
+        regla exista una sola vez. Cada cambio real se audita.
+        """
+        actor = UUID(actor_id)
+        conversation = UUID(conversation_id)
+        async with actor_transaction(actor) as session:
+            state = await self._require_group_admin(session, conversation, actor)
+            await session.execute(
+                text("select es_descubrible from public.conversaciones where id = :id for update"),
+                {"id": conversation},
+            )
+            antes: dict[str, object] = {}
+            despues: dict[str, object] = {}
+
+            if name is not None:
+                clean_name = " ".join(name.split())
+                if not 3 <= len(clean_name) <= 40:
+                    raise ValidationError("El nombre debe tener entre 3 y 40 caracteres.")
+                if clean_name != state.nombre:
+                    await session.execute(
+                        text("update public.conversaciones set nombre = :nombre where id = :id"),
+                        {"nombre": clean_name, "id": conversation},
+                    )
+                    await self._insert_system_message(
+                        session,
+                        conversation,
+                        "name_changed",
+                        {"nombre_anterior": state.nombre, "nombre_nuevo": clean_name},
+                    )
+                    antes["nombre"] = state.nombre
+                    despues["nombre"] = clean_name
+
+            if description is not None:
+                clean_description = " ".join(description.split())
+                if not 10 <= len(clean_description) <= 300:
+                    raise DomainError(
+                        ErrorCode.INVALID_DISCOVERY_PROFILE,
+                        "La descripción debe tener entre 10 y 300 caracteres.",
+                        status_code=422,
+                    )
+                if clean_description != (state.descripcion or ""):
+                    await session.execute(
+                        text("update public.conversaciones set descripcion = :d where id = :id"),
+                        {"d": clean_description, "id": conversation},
+                    )
+                    antes["descripcion"] = state.descripcion
+                    despues["descripcion"] = clean_description
+
+            if interest_ids is not None:
+                selected = list(dict.fromkeys(interest_ids))
+                if not 1 <= len(selected) <= 5:
+                    raise DomainError(
+                        ErrorCode.INVALID_DISCOVERY_PROFILE,
+                        "Elige entre 1 y 5 intereses para el grupo.",
+                        status_code=422,
+                    )
+                await self._validate_group_interests(session, selected)
+                await self._replace_group_interests(session, conversation, selected)
+                antes["intereses"] = sorted(state.intereses or [])
+                despues["intereses"] = selected
+
+            if antes:
+                await _insert_audit(
+                    session,
+                    accion="grupo_actualizado",
+                    tipo_entidad="conversaciones",
+                    entidad_id=conversation,
+                    conversacion_id=conversation,
+                    antes=antes,
+                    despues=despues,
+                )
+            detail = await self._load_detail(session, actor, conversation)
+        assert detail is not None
+        return await _resolve_detail_avatars(detail)
+
+    async def _validate_group_interests(self, session, selected: list[str]) -> None:
+        """Intereses activos del catálogo; misma regla para publicar y editar."""
+        valid = {
+            str(row[0])
+            for row in (
+                await session.execute(
+                    text(
+                        "select i.id from public.intereses i"
+                        " join public.categorias_interes c on c.id = i.categoria_id"
+                        " where i.id = any(:ids) and i.activo = true and c.activa = true"
+                    ),
+                    {"ids": selected},
+                )
+            ).all()
+        }
+        if len(valid) != len(selected):
+            raise DomainError(
+                ErrorCode.INVALID_DISCOVERY_PROFILE,
+                "Uno de los intereses seleccionados no está disponible.",
+                status_code=422,
+            )
+
+    async def _replace_group_interests(
+        self, session, conversation: UUID, selected: list[str]
+    ) -> None:
+        """Reescribe `intereses_conversacion` con la selección dada."""
+        await session.execute(
+            text("delete from public.intereses_conversacion where conversacion_id = :id"),
+            {"id": conversation},
+        )
+        for interest_id in selected:
+            await session.execute(
+                text(
+                    "insert into public.intereses_conversacion"
+                    " (conversacion_id, interes_id) values (:id, :interes_id)"
+                ),
+                {"id": conversation, "interes_id": interest_id},
+            )
 
     async def add_member(
         self, actor_id: str, conversation_id: str, user_id: str
@@ -974,25 +1121,7 @@ class ConversationRepository:
                         "Elige entre 1 y 5 intereses para publicar el grupo.",
                         status_code=422,
                     )
-                valid = {
-                    str(row[0])
-                    for row in (
-                        await session.execute(
-                            text(
-                                "select i.id from public.intereses i"
-                                " join public.categorias_interes c on c.id = i.categoria_id"
-                                " where i.id = any(:ids) and i.activo = true and c.activa = true"
-                            ),
-                            {"ids": selected},
-                        )
-                    ).all()
-                }
-                if len(valid) != len(selected):
-                    raise DomainError(
-                        ErrorCode.INVALID_DISCOVERY_PROFILE,
-                        "Uno de los intereses seleccionados no está disponible.",
-                        status_code=422,
-                    )
+                await self._validate_group_interests(session, selected)
                 await session.execute(
                     text(
                         "update public.conversaciones set descripcion = :descripcion,"

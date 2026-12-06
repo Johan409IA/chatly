@@ -132,15 +132,26 @@ class _FakeConversationRepository:
         return self.direct_response
 
     async def create_group(
-        self, actor_id: str, name: str, member_ids: list[str]
+        self,
+        actor_id: str,
+        name: str,
+        member_ids: list[str],
+        *,
+        interest_ids: list[str] | None = None,
     ) -> ConversationDetail:
         return _detalle()
 
     async def get_conversation(self, actor_id: str, conversation_id: str) -> ConversationDetail:
         return _detalle()
 
-    async def rename_group(
-        self, actor_id: str, conversation_id: str, name: str
+    async def update_group(
+        self,
+        actor_id: str,
+        conversation_id: str,
+        *,
+        name: str | None = None,
+        description: str | None = None,
+        interest_ids: list[str] | None = None,
     ) -> ConversationDetail:
         if actor_id != str(_ACTOR_ID):
             raise ForbiddenError("Solo el administrador puede hacer esto.")
@@ -296,6 +307,46 @@ def test_nombre_de_grupo_muy_corto_responde_422(cliente: TestClient) -> None:
     response = cliente.post(
         "/api/conversations/groups",
         json={"name": "ab", "member_ids": [str(_OTRO_ID), str(_TERCERO_ID)]},
+        headers=_HEADERS,
+    )
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+
+
+def test_crear_grupo_acepta_intereses(cliente: TestClient) -> None:
+    """Iteración 11: los intereses se asignan ya en la creación del grupo."""
+    response = cliente.post(
+        "/api/conversations/groups",
+        json={
+            "name": "Equipo de tesis",
+            "member_ids": [str(_OTRO_ID), str(_TERCERO_ID)],
+            "interest_ids": [str(uuid4())],
+        },
+        headers=_HEADERS,
+    )
+
+    assert response.status_code == 201
+
+
+# ---------------------------------------- PATCH /api/conversations/{id} (Iter. 11)
+
+
+def test_editar_grupo_actualiza_la_info(cliente: TestClient) -> None:
+    response = cliente.patch(
+        f"/api/conversations/{_CONVERSACION_ID}",
+        json={"name": "Nuevo nombre", "description": "Una descripción del grupo"},
+        headers=_HEADERS,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["id"] == str(_CONVERSACION_ID)
+
+
+def test_editar_grupo_sin_campos_responde_422(cliente: TestClient) -> None:
+    response = cliente.patch(
+        f"/api/conversations/{_CONVERSACION_ID}",
+        json={},
         headers=_HEADERS,
     )
 
