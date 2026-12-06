@@ -42,6 +42,27 @@ _REPORT_REASONS = ("insulto", "amenaza", "acoso", "otro")
 
 
 @dataclass(frozen=True)
+class GroupInterestOption:
+    """Interés del catálogo para el compositor de grupos (Iteración 11)."""
+
+    id: str
+    name: str
+
+
+@dataclass(frozen=True)
+class GroupMemberItem:
+    """Integrante del detalle de grupo (§7.4) para el panel de información."""
+
+    user_id: str
+    display_name: str
+    alias: str
+    avatar_url: str
+    initials: str
+    role: str
+    active: bool
+
+
+@dataclass(frozen=True)
 class ConversationItem:
     """Campos del resumen de conversación definido en el contrato de API."""
 
@@ -148,12 +169,26 @@ class ConversationState(rx.State):
     selected_conversation_initials: str = "CH"
     selected_conversation_avatar_url: str = ""
     selected_conversation_members_count: int = 0
+    # Tipo de la conversación abierta (`direct` | `group`), del detalle (§7.4).
+    selected_conversation_type: str = ""
+    # Integrantes del grupo abierto (panel de información, Iteración 11).
+    group_members: list[GroupMemberItem] = []
     current_alias: str = ""
     current_display_name: str = ""
     current_avatar_url: str = ""
+    current_user_id: str = ""
     # Rol de plataforma (§18): `admin` ve el centro de administración y no
     # chatea; el valor lo aporta `GET /api/me` (`role`).
     current_role: str = "user"
+    # El «peer» del chat directo abierto: habilita el perfil de terceros
+    # desde cualquier conversación de la bandeja (Iteración 11).
+    peer_id: str = ""
+    peer_alias: str = ""
+    peer_name: str = ""
+    peer_initials: str = "CH"
+    peer_avatar_url: str = ""
+    # Panel de información como drawer en pantallas estrechas (Iteración 11).
+    is_info_open: bool = False
     profile_error: str = ""
     search_query: str = ""
     message_draft: str = ""
@@ -226,6 +261,9 @@ class ConversationState(rx.State):
     is_searching_group_members: bool = False
     is_creating_group: bool = False
     group_form_error: str = ""
+    # Intereses del grupo al crearlo (Iteración 11, 0–5).
+    group_interest_catalog: list[GroupInterestOption] = []
+    group_selected_interest_ids: list[str] = []
     # Respaldo temporal para revertir voto optimista si el backend rechaza.
     _pending_vote_backup: dict[str, PollItem] = {}
 
@@ -253,6 +291,39 @@ class ConversationState(rx.State):
     def has_selected_chat(self) -> bool:
         """Hay panel de conversación: conversación abierta o chat nuevo."""
         return self.selected_conversation_id != "" or self.selected_recipient_id != ""
+
+    @rx.var
+    def is_group_chat(self) -> bool:
+        """El chat abierto es un grupo (info con integrantes, Iteración 11)."""
+        return self.selected_conversation_type == "group"
+
+    @rx.var
+    def has_group_members(self) -> bool:
+        return len(self.group_members) > 0
+
+    @rx.var
+    def has_peer(self) -> bool:
+        """Hay un peer resoluble para abrir su perfil público."""
+        return self.peer_id != ""
+
+    @rx.event
+    def open_current_profile(self) -> rx.event.EventSpec | list:
+        """Abre el perfil público del peer del chat directo abierto."""
+        target = self.peer_id or self.selected_recipient_id
+        if not target:
+            return []
+        from Chatly.state.public_profile_state import PublicProfileState
+
+        return PublicProfileState.load_profile(target)
+
+    @rx.event
+    def toggle_info_panel(self) -> None:
+        """Muestra/oculta la info del chat como drawer (pantallas estrechas)."""
+        self.is_info_open = not self.is_info_open
+
+    @rx.event
+    def close_info_panel(self) -> None:
+        self.is_info_open = False
 
     @rx.var
     def has_user_results(self) -> bool:
@@ -314,6 +385,10 @@ class ConversationState(rx.State):
         return len(self.group_selected_ids) + 1
 
     @rx.var
+    def group_interests_count_text(self) -> str:
+        return f"{len(self.group_selected_interest_ids)}/5"
+
+    @rx.var
     def can_submit_group(self) -> bool:
         return (
             len(self.group_name_draft.strip()) >= 3
@@ -347,6 +422,8 @@ class ConversationState(rx.State):
         self.current_display_name = display_name
         avatar_url = body.get("avatar_url")
         self.current_avatar_url = avatar_url if isinstance(avatar_url, str) else ""
+        user_id = body.get("id")
+        self.current_user_id = user_id if isinstance(user_id, str) else ""
         role = body.get("role")
         self.current_role = role if isinstance(role, str) and role else "user"
         # El admin de plataforma no chatea: las pantallas de chat lo mandan a
@@ -454,10 +531,18 @@ class ConversationState(rx.State):
     def _reset_selected_chat(self) -> None:
         """Limpia la conversación abierta y su historial local."""
         self.selected_conversation_id = ""
+        self.is_info_open = False
         self.selected_conversation_name = ""
         self.selected_conversation_initials = "CH"
         self.selected_conversation_avatar_url = ""
         self.selected_conversation_members_count = 0
+        self.selected_conversation_type = ""
+        self.group_members = []
+        self.peer_id = ""
+        self.peer_alias = ""
+        self.peer_name = ""
+        self.peer_initials = "CH"
+        self.peer_avatar_url = ""
         self.messages = []
         self.messages_error = ""
         self.cursor_created_at = ""
@@ -1262,14 +1347,52 @@ class ConversationState(rx.State):
         self.group_member_results = []
         self.group_selected_ids = []
         self.group_selected_members = []
+        self.group_selected_interest_ids = []
         self.is_searching_group_members = False
         self.is_creating_group = False
         self.group_form_error = ""
 
     @rx.event
-    def open_group_composer(self) -> None:
+    def open_group_composer(self) -> rx.event.EventSpec | list:
         self._reset_group_composer()
         self.is_group_composer_open = True
+        # Intereses del catálogo para asignarlos ya en la creación (Iter. 11).
+        return rx.call_script(
+            fetch_script("/api/interests"),
+            callback=ConversationState.handle_group_interest_catalog,
+        )
+
+    @rx.event
+    def handle_group_interest_catalog(self, result: Any) -> list[rx.event.EventSpec]:
+        status, body, _ = parse_response(result)
+        if status != 200 or not isinstance(body, list):
+            return []
+        items: list[GroupInterestOption] = []
+        for categoria in body:
+            if not isinstance(categoria, dict):
+                continue
+            for interes in categoria.get("interests") or []:
+                if isinstance(interes, dict) and interes.get("id"):
+                    items.append(
+                        GroupInterestOption(
+                            id=str(interes["id"]), name=str(interes.get("name") or "")
+                        )
+                    )
+        self.group_interest_catalog = items
+        return []
+
+    @rx.event
+    def toggle_group_interest(self, interest_id: str) -> None:
+        """Selecciona/deselecciona intereses del grupo; máximo 5 (Q121)."""
+        if interest_id in self.group_selected_interest_ids:
+            self.group_selected_interest_ids = [
+                item for item in self.group_selected_interest_ids if item != interest_id
+            ]
+        elif len(self.group_selected_interest_ids) < 5:
+            self.group_selected_interest_ids = [
+                *self.group_selected_interest_ids,
+                interest_id,
+            ]
 
     @rx.event
     def close_group_composer(self) -> None:
@@ -1381,7 +1504,11 @@ class ConversationState(rx.State):
             fetch_script(
                 "/api/conversations/groups",
                 method="POST",
-                payload={"name": name, "member_ids": self.group_selected_ids},
+                payload={
+                    "name": name,
+                    "member_ids": self.group_selected_ids,
+                    "interest_ids": self.group_selected_interest_ids,
+                },
                 request_id="create-group",
             ),
             callback=ConversationState.handle_create_group_result,
@@ -1753,10 +1880,14 @@ class ConversationState(rx.State):
         status, body, request_id = parse_response(result)
         if request_id != self.selected_conversation_id or status != 200:
             return []
+        conversation_type = str(body.get("type") or "")
+        self.selected_conversation_type = conversation_type
         members = body.get("members")
         if not isinstance(members, list):
             return []
         names: dict[str, str] = {}
+        group_rows: list[GroupMemberItem] = []
+        peer: dict[str, Any] | None = None
         for entry in members:
             if not isinstance(entry, dict):
                 continue
@@ -1766,8 +1897,59 @@ class ConversationState(rx.State):
             display_name = str(user.get("display_name") or "").strip()
             alias = str(user.get("alias") or "").strip()
             label = display_name or (f"@{alias}" if alias else "Participante")
-            names[str(user["id"])] = label
+            user_id = str(user["id"])
+            names[user_id] = label
+            active = bool(entry.get("active"))
+            if conversation_type == "group" and active:
+                partes = [parte for parte in display_name.split() if parte]
+                initials = (
+                    (partes[0][0] + partes[1][0]).upper()
+                    if len(partes) >= 2
+                    else (display_name[:2].upper() or "US")
+                )
+                group_rows.append(
+                    GroupMemberItem(
+                        user_id=user_id,
+                        display_name=label,
+                        alias=alias,
+                        avatar_url=str(user.get("avatar_url") or ""),
+                        initials=initials,
+                        role=str(entry.get("role") or "member"),
+                        active=True,
+                    )
+                )
+            if (
+                conversation_type == "direct"
+                and active
+                and self.current_user_id
+                and user_id != self.current_user_id
+            ):
+                peer = user
         self.member_names_by_id = names
+        self.group_members = sorted(
+            group_rows,
+            key=lambda row: (row.role != "admin", row.display_name.casefold()),
+        )
+        if conversation_type == "direct" and peer is not None:
+            peer_name = str(peer.get("display_name") or "").strip() or str(
+                peer.get("alias") or "Usuario"
+            )
+            partes = [parte for parte in peer_name.split() if parte]
+            self.peer_id = str(peer.get("id") or "")
+            self.peer_alias = str(peer.get("alias") or "")
+            self.peer_name = peer_name
+            self.peer_initials = (
+                (partes[0][0] + partes[1][0]).upper()
+                if len(partes) >= 2
+                else (peer_name[:2].upper() or "CH")
+            )
+            self.peer_avatar_url = str(peer.get("avatar_url") or "")
+        else:
+            self.peer_id = ""
+            self.peer_alias = ""
+            self.peer_name = ""
+            self.peer_initials = "CH"
+            self.peer_avatar_url = ""
         self._refresh_poll_voter_names()
         # El panel del administrador (descubribilidad y solicitudes) comparte
         # esta lectura del detalle; solo se activa en grupos (Iteración 8).

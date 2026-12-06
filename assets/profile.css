@@ -278,10 +278,25 @@ body:has(.chatly-profile) {
 
 .chatly-profile__chip--on,
 .chatly-profile__chip--on:hover {
-  border-color: rgba(122, 178, 255, 0.6);
-  background: var(--chatly-profile-accent-soft);
-  color: #bcd4ff;
-  font-weight: 600;
+  /* Selección inconfundible (Iteración 11): gradiente sólido, anillo y glow,
+     mismo patrón que el paso de intereses del registro (auth.css). */
+  border-color: var(--chatly-profile-accent);
+  background: var(--chatly-profile-accent-gradient);
+  color: #ffffff;
+  font-weight: 700;
+  box-shadow:
+    0 0 0 3px rgba(61, 139, 255, 0.22),
+    0 0 24px rgba(61, 139, 255, 0.45);
+  transform: scale(1.05);
+}
+
+.chatly-profile__chip {
+  transition:
+    border-color 160ms ease,
+    background 160ms ease,
+    color 160ms ease,
+    box-shadow 160ms ease,
+    transform 160ms ease;
 }
 
 @media (max-width: 640px) {
@@ -291,5 +306,37 @@ body:has(.chatly-profile) {
 
   .chatly-profile__card {
     padding: 18px 16px;
+  }
+
+  .chatly-profile__topbar {
+    gap: 10px;
+  }
+
+  .chatly-profile__identity,
+  .chatly-profile__row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+
+  .chatly-profile__chip {
+    font-size: 0.8rem;
+    padding: 6px 12px;
+  }
+}
+
+@media (max-width: 480px) {
+  .chatly-profile {
+    padding: 16px 10px 32px;
+  }
+
+  .chatly-profile__card {
+    padding: 14px 12px;
+  }
+
+  .chatly-profile__avatar-preview,
+  .chatly-profile__avatar-fallback {
+    width: 96px;
+    height: 96px;
   }
 }

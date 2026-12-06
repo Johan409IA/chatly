@@ -1414,6 +1414,12 @@ body:has(.chatly-chat) {
   line-height: 1.6;
 }
 
+/* Botón de cierre del drawer de información (solo pantallas estrechas). */
+.chatly-chat__info-close {
+  display: none;
+  color: #a9b6cf;
+}
+
 /* --------------------------------------------------------------- accesibilidad */
 
 .chatly-chat :focus-visible {
@@ -1475,8 +1481,38 @@ body:has(.chatly-chat) {
     grid-template-columns: 80px 288px minmax(0, 1fr);
   }
 
+  /* La info del chat deja de ser columna y pasa a drawer (Iteración 11). */
   .chatly-chat__info {
     display: none;
+  }
+
+  .chatly-chat--info-open .chatly-chat__info {
+    display: flex;
+    position: fixed;
+    top: 12px;
+    right: 12px;
+    bottom: 12px;
+    width: min(360px, calc(100vw - 24px));
+    z-index: 45;
+    overscroll-behavior: contain;
+    animation: chatly-info-slide 180ms ease-out;
+  }
+
+  .chatly-chat__info-close {
+    display: inline-flex;
+    width: 36px;
+    height: 36px;
+  }
+}
+
+@keyframes chatly-info-slide {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
   }
 }
 

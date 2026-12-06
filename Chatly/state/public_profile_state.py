@@ -44,6 +44,15 @@ class PublicProfileState(rx.State):
     def has_interests(self) -> bool:
         return self.profile_is_public and len(self.profile_interests) > 0
 
+    @rx.var
+    def profile_initials(self) -> str:
+        """Iniciales para el avatar cuando la persona no tiene fotografía."""
+        name = self.profile_name.strip() or self.profile_alias.strip()
+        parts = [part for part in name.split() if part]
+        if len(parts) >= 2:
+            return (parts[0][0] + parts[1][0]).upper()
+        return name[:2].upper() or "CH"
+
     @rx.event
     def close_panel(self) -> None:
         """Cierra el panel y limpia los datos cargados."""

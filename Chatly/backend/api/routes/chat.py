@@ -40,9 +40,9 @@ from Chatly.backend.schemas.chat import (
     ReactionSummary,
     ReadBody,
     ReadResponse,
-    RenameGroupBody,
     SendMessageBody,
     SendMessageResponse,
+    UpdateGroupBody,
 )
 
 router = APIRouter(tags=["chat"])
@@ -76,7 +76,10 @@ async def create_group(
 ) -> ConversationDetail:
     """Crea el grupo con 3–10 integrantes; el creador es admin (§7.3)."""
     return await repository.create_group(
-        str(actor.id), body.name, [str(uid) for uid in body.member_ids]
+        str(actor.id),
+        body.name,
+        [str(uid) for uid in body.member_ids],
+        interest_ids=[str(uid) for uid in body.interest_ids] or None,
     )
 
 
@@ -91,14 +94,22 @@ async def get_conversation(
 
 
 @router.patch("/api/conversations/{conversation_id}", response_model=ConversationDetail)
-async def rename_group(
+async def update_group(
     actor: VerifiedActor,
     conversation_id: UUID,
-    body: RenameGroupBody,
+    body: UpdateGroupBody,
     repository: ConversationRepositoryDep,
 ) -> ConversationDetail:
-    """Cambia el nombre del grupo; solo administrador activo (§7.5)."""
-    return await repository.rename_group(str(actor.id), str(conversation_id), body.name)
+    """Edita nombre, descripción e intereses; solo administrador activo (§7.5)."""
+    return await repository.update_group(
+        str(actor.id),
+        str(conversation_id),
+        name=body.name,
+        description=body.description,
+        interest_ids=(
+            [str(uid) for uid in body.interest_ids] if body.interest_ids is not None else None
+        ),
+    )
 
 
 @router.post(
