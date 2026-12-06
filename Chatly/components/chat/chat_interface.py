@@ -18,6 +18,15 @@ from Chatly.state.public_profile_state import PublicProfileState
 from Chatly.state.realtime_state import RealtimeState
 from Chatly.state.session_state import SessionState
 
+# Catálogo de motivos del reporte (§18.1): mismo orden y valores que
+# `reportes_mensaje.motivo` (backend) y `_REPORT_REASONS` (estado).
+_REPORT_REASON_LABELS: tuple[tuple[str, str], ...] = (
+    ("insulto", "Insulto"),
+    ("amenaza", "Amenaza"),
+    ("acoso", "Acoso"),
+    ("otro", "Otro"),
+)
+
 # Red de nodos del panel central: decorativa, puramente visual.
 _NETWORK_NODES: tuple[tuple[int, int, float, str], ...] = (
     (52, 100, 3, "soft"),
@@ -183,10 +192,21 @@ def _navigation_rail() -> rx.Component:
             aria_label="Chatly",
         ),
         rx.vstack(
-            _navigation_item("messages_square", "Chats", active=True),
-            _navigation_item("compass", "Descubrir", href="/discover"),
-            _navigation_item("users_round", "Comunidades", href="/discover?tab=groups"),
-            _navigation_item("user_round", "Perfil", href="/profile"),
+            # El admin de plataforma solo administra (Iteración 10): no ve
+            # Chats ni Descubrir porque su cuenta no participa en los chats.
+            rx.cond(
+                ConversationState.current_role == "admin",
+                rx.fragment(
+                    _navigation_item("shield", "Administración", active=True, href="/admin"),
+                    _navigation_item("user_round", "Perfil", href="/profile"),
+                ),
+                rx.fragment(
+                    _navigation_item("messages_square", "Chats", active=True),
+                    _navigation_item("compass", "Descubrir", href="/discover"),
+                    _navigation_item("users_round", "Comunidades", href="/discover?tab=groups"),
+                    _navigation_item("user_round", "Perfil", href="/profile"),
+                ),
+            ),
             class_name="chatly-chat__navigation",
             spacing="2",
             width="100%",
@@ -562,9 +582,76 @@ def _delete_confirm(message_id: str) -> rx.Component:
     )
 
 
+def _report_confirm(message: MessageItem) -> rx.Component:
+    """Confirmación inline del reporte (Iteración 10): motivo + detalle."""
+    return rx.vstack(
+        rx.hstack(
+            rx.icon("flag", size=14, class_name="chatly-chat__report-icon"),
+            rx.text("Reportar este mensaje", class_name="chatly-chat__report-title"),
+            spacing="2",
+            align="center",
+        ),
+        rx.hstack(
+            *[
+                rx.button(
+                    label,
+                    on_click=ConversationState.set_report_reason(value),
+                    class_name=rx.cond(
+                        ConversationState.report_reason == value,
+                        "chatly-chat__report-reason chatly-chat__report-reason--on",
+                        "chatly-chat__report-reason",
+                    ),
+                    variant="ghost",
+                    type="button",
+                )
+                for value, label in _REPORT_REASON_LABELS
+            ],
+            spacing="1",
+            wrap="wrap",
+        ),
+        rx.input(
+            placeholder="Detalle opcional (máximo 500 caracteres)",
+            value=ConversationState.report_detail,
+            on_change=ConversationState.set_report_detail,
+            max_length=500,
+            class_name="chatly-chat__report-input",
+        ),
+        rx.hstack(
+            rx.button(
+                rx.cond(
+                    ConversationState.is_submitting_report,
+                    rx.spinner(size="2"),
+                    "Enviar reporte",
+                ),
+                on_click=ConversationState.submit_report,
+                disabled=ConversationState.is_submitting_report,
+                class_name="chatly-chat__report-send",
+                variant="solid",
+                size="1",
+                type="button",
+            ),
+            rx.button(
+                "Cancelar",
+                on_click=ConversationState.cancel_report,
+                class_name="chatly-chat__delete-cancel",
+                variant="ghost",
+                size="1",
+                type="button",
+            ),
+            spacing="2",
+            align="center",
+        ),
+        class_name="chatly-chat__report-confirm",
+        align="stretch",
+        spacing="2",
+        width="100%",
+    )
+
+
 def _message_actions(message: MessageItem, is_own: rx.Var[bool]) -> rx.Component:
     """Fila de acciones en hover (Iteración 5): reaccionar, responder,
-    editar y eliminar; editar/eliminar solo para el autor (Q11, Q84)."""
+    editar, eliminar y reportar; editar/eliminar solo para el autor (Q11, Q84)
+    y reportar solo para mensajes ajenos (Iteración 10)."""
     is_text = message.message_type == "text"
     accepts_actions = is_text | (message.message_type == "poll")
     return rx.hstack(
@@ -627,6 +714,21 @@ def _message_actions(message: MessageItem, is_own: rx.Var[bool]) -> rx.Component
                     aria_label="Eliminar este mensaje",
                 ),
                 content="Eliminar",
+            ),
+            rx.fragment(),
+        ),
+        rx.cond(
+            ~is_own & accepts_actions & ~message.reported,
+            rx.tooltip(
+                rx.button(
+                    rx.icon("flag", size=15),
+                    on_click=ConversationState.open_report(message.id),
+                    class_name="chatly-chat__message-action",
+                    variant="ghost",
+                    type="button",
+                    aria_label="Reportar este mensaje",
+                ),
+                content="Reportar",
             ),
             rx.fragment(),
         ),
@@ -751,7 +853,11 @@ def _message(message: MessageItem) -> rx.Component:
                 rx.cond(
                     ConversationState.deleting_message_id == message.id,
                     _delete_confirm(message.id),
-                    _message_actions(message, is_own_message),
+                    rx.cond(
+                        ConversationState.reporting_message_id == message.id,
+                        _report_confirm(message),
+                        _message_actions(message, is_own_message),
+                    ),
                 ),
             ),
         ),

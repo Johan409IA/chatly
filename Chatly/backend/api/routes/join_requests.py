@@ -10,7 +10,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends
 
-from Chatly.backend.api.deps import JoinRequestRepositoryDep, VerifiedActor
+from Chatly.backend.api.deps import ChattingActor, JoinRequestRepositoryDep, VerifiedActor
 from Chatly.backend.api.rate_limits import (
     join_request_create_rate_limit,
     join_request_query_rate_limit,
@@ -32,7 +32,7 @@ router = APIRouter(tags=["join-requests"])
     dependencies=[Depends(join_request_create_rate_limit)],
 )
 async def create_join_request(
-    actor: VerifiedActor,
+    actor: ChattingActor,
     group_id: UUID,
     repository: JoinRequestRepositoryDep,
 ) -> CreateJoinRequestResponse:

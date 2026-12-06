@@ -69,6 +69,13 @@ class RealtimeState(rx.State):
                 "Se te ha retirado del grupo.",
                 str(payload.get("conversation_id") or ""),
             )
+        elif event == "moderation.report_created":
+            # Aviso del admin (Iteración 10): el banner apunta al centro; el
+            # detalle completo lo trae `GET /api/admin/reports` al abrirlo.
+            self._show(
+                "moderation.report_created",
+                "Nuevo mensaje reportado. Revísalo en Administración.",
+            )
         elif event == "discover.person_hidden":
             user_id = str(payload.get("user_id") or "")
             if user_id and user_id not in self.discover_people_pending:

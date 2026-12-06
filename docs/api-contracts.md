@@ -121,12 +121,15 @@ Reglas: `age` se deriva de `birth_date`; `birth_date` **no** aparece aquí. Visi
   "alias_changed_at": "2026-10-01T12:00:00Z",
   "can_change_alias": true,
   "is_public": true,
+  "role": "user",
   "interests": [
     { "id": "...", "name": "Programación", "category": "Tecnología" }
   ],
   "created_at": "2026-11-01T10:00:00Z"
 }
 ```
+
+`role` es el rol de plataforma (`user` o `admin`, Iteración 10). El admin de plataforma no chatea: la interfaz oculta Chats/Descubrir y le muestra el centro de administración (`/admin`).
 
 ### 3.4 `Message`
 
@@ -1223,4 +1226,105 @@ Las notificaciones serán avisos visuales internos: el administrador recibe un a
 
 ### 16.9 Exclusiones sociales de la V1
 
-No se crearán amistades, seguidores/seguidos, solicitudes de contacto, solicitudes de conversación, bloqueo, reportes ni moderación avanzada (Q150, Q179). La relación entre usuarios se limita a conversaciones privadas y membresías de grupos.
+No se crearán amistades, seguidores/seguidos, solicitudes de contacto, solicitudes de conversación, bloqueo ni moderación avanzada (Q150, Q179). La relación entre usuarios se limita a conversaciones privadas y membresías de grupos. Superado en parte el 2026-12-05 (decisión de Johan): la **moderación básica** — reportes de mensajes y baja lógica de cuentas por el admin de plataforma — entra en V1 como se define en la sección 18; el bloqueo entre usuarios y las sanciones automáticas siguen fuera.
+
+---
+
+## 17. Realtime: registro de sesión y avisos
+
+Los endpoints `/api/realtime/register`, `/ingest`, `/notifications`, `/presence` y `/typing` se describen en `docs/realtime-events.md` §9 y mantienen su contrato.
+
+---
+
+## 18. Moderación (Iteración 10)
+
+La V1 incluye moderación básica: un usuario verificado puede **reportar el mensaje de otra persona** y el **admin de plataforma** resuelve el reporte (descartar o dar de baja la cuenta del autor con baja lógica reversible). El rol admin es exclusivamente de moderación: **no chatea** y no aparece en búsquedas ni en Descubrir.
+
+### 18.1 DTOs
+
+#### `ReportMessage`
+
+```json
+{
+  "id": "uuid",
+  "message_id": "uuid",
+  "conversation_id": "uuid",
+  "message_content": "texto del mensaje al momento del reporte",
+  "message_type": "text",
+  "reason": "insulto",
+  "detail": null,
+  "status": "pending",
+  "action_taken": null,
+  "admin_notes": null,
+  "reporter_id": "uuid",
+  "reporter_alias": "ana",
+  "reporter_name": "Ana",
+  "offender_id": "uuid",
+  "offender_alias": "bruno",
+  "offender_name": "Bruno",
+  "created_at": "2026-12-05T14:05:00Z",
+  "resolved_at": null
+}
+```
+
+`reason` ∈ `insulto | amenaza | acoso | otro`; `detail` opcional (≤ 500). `message_content` es una **instantánea**: el admin juzga lo que se reportó aunque el autor edite o borre el mensaje después. `action_taken` ∈ `none | account_deleted` cuando `status = resolved`.
+
+#### `AdminUser`
+
+```json
+{
+  "id": "uuid",
+  "alias": "bruno",
+  "display_name": "Bruno",
+  "role": "user",
+  "deleted": false,
+  "created_at": "2026-11-01T10:00:00Z"
+}
+```
+
+### 18.2 `POST /api/messages/{message_id}/report`
+
+Cualquier usuario verificado que pueda ver el mensaje (miembro del chat). No se puede reportar el propio mensaje, ni un mensaje eliminado, ni duplicar el reporte del mismo mensaje por el mismo usuario.
+
+```json
+{ "reason": "amenaza", "detail": "opcional, ≤500" }
+```
+
+Respuesta `201`: `{ "report_id": "...", "created_at": "..." }`.
+Errores: `not_found` (mensaje no visible), `forbidden` (propio o no reportable), `duplicate_report` (ya reportado por este usuario), `validation_error`, `rate_limited` (10/min).
+
+### 18.3 `GET /api/admin/reports`
+
+Solo admin de plataforma (`403 admin_required`). Parámetros: `status` (`pending` | `resolved`), y cursor `before_created_at` + `before_id`. Devuelve `{ "reports": [ReportMessage] }`, máximo 50, más recientes primero.
+
+### 18.4 `POST /api/admin/reports/{report_id}/resolve`
+
+Solo admin. Cuerpo:
+
+```json
+{ "action": "dismiss", "notes": "opcional, ≤500" }
+```
+
+`action` ∈ `dismiss` (descarta sin sanción, `action_taken: "none"`) o `delete_account` (baja lógica del autor del mensaje: `perfiles.eliminado_en = now()`; la cuenta no puede iniciar sesión ni usar la API, sus mensajes permanecen visibles y la baja es reversible). Reglas: el reporte debe seguir `pending`; el admin no actúa sobre otras cuentas de administración ni sobre la propia. Respuesta `200` con el `ReportMessage` resuelto.
+Errores: `not_found`, `validation_error` (ya resuelto → 409), `forbidden`.
+
+### 18.5 `GET /api/admin/users`
+
+Solo admin. Parámetros: `q` (alias o nombre) y cursor. Devuelve `{ "users": [AdminUser] }`, máximo 50, más recientes primero (incluye admins y cuentas desactivadas).
+
+### 18.6 `POST /api/admin/users/{user_id}/status`
+
+Solo admin. Cuerpo `{ "active": false }` da de baja; `{ "active": true }` reactiva. El admin no cambia su propio estado ni el de otras cuentas `admin`. Respuesta `200` con el `AdminUser` actualizado. Errores: `forbidden`, `not_found`.
+
+### 18.7 `POST /api/admin/users/{user_id}/role`
+
+Solo admin. Cuerpo `{ "role": "admin" | "user" }`. Promueve o degrada cuentas activas; nunca sobre la propia cuenta, cuentas de baja, ni degradando al único administrador activo. Respuesta `200` con el `AdminUser` actualizado. Errores: `forbidden`, `not_found`, `validation_error`.
+
+### 18.8 Errores nuevos del contrato
+
+| Código | HTTP | Cuándo |
+|---|---|---|
+| `account_deleted` | 403 | La cuenta fue dada de baja por moderación (login y cualquier endpoint autenticado). |
+| `admin_required` | 403 | Endpoint de administración usado por una cuenta que no es admin de plataforma. |
+| `admin_cannot_chat` | 403 | La cuenta admin intenta enviar mensajes, crear conversaciones/grupos, reaccionar, votar encuestas o solicitar unirse a un grupo. |
+| `duplicate_report` | 409 | El mismo usuario ya reportó el mismo mensaje. |

@@ -125,6 +125,9 @@ class _FakeVerifiedProfiles:
     async def is_verified(self, user_id: str) -> bool:
         return True
 
+    async def get_actor_status(self, user_id: str) -> tuple[str, bool]:
+        return ("user", False)
+
 
 class _Recorder:
     """Captura los empujes de estado sin depender de la app de Reflex."""

@@ -105,6 +105,9 @@ class _FakeProfileRepository:
     async def is_verified(self, user_id: str) -> bool:
         return self.verified and user_id in self.profiles
 
+    async def get_actor_status(self, user_id: str) -> tuple[str, bool]:
+        return ("user", False)
+
     async def get_me(self, user_id: str, email: str | None = None) -> ProfileMeDTO | None:
         profile = self.profiles.get(user_id)
         if profile is None:

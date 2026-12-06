@@ -39,6 +39,7 @@ Chatly es una aplicación de mensajería colaborativa. Permite a personas regist
 
 - **Usuario normal:** usa la aplicación para registrarse, completar su perfil, elegir intereses, descubrir personas/grupos, chatear, votar encuestas y recibir actualizaciones.
 - **Administrador de grupo:** es el integrante con rol de administración dentro de un grupo. Puede gestionar integrantes, configuración del grupo, descubribilidad y solicitudes de unión.
+- **Administrador de plataforma:** cuenta dedicada (solo se crea desde el seed) que **no chatea**. Recibe los reportes de mensajes, decide si el mensaje infringe las normas (los descarta o da de baja la cuenta del autor) y gestiona las cuentas de la plataforma desde el centro de administración (`/admin`): listar usuarios, desactivar/reactivar cuentas y promover/degradar administradores.
 - **Persona técnica / evaluador:** necesita entender el modelo de datos, reglas, restricciones, relaciones, permisos y comportamiento del sistema.
 
 ---
@@ -82,6 +83,8 @@ El registro **no inicia sesión en el chat**. Después de registrarse, el usuari
 | Visitante | Ver pantallas públicas de acceso, registrarse, iniciar sesión, confirmar correo, recuperar contraseña. |
 | Autenticado pero no verificado | Completar pasos de cuenta/perfil permitidos; no usar chats ni Descubrir. |
 | Autenticado y verificado | Usar perfil, búsqueda, chats, grupos, encuestas, Descubrir y solicitudes. |
+| Cuenta desactivada por moderación | Ninguno: el inicio de sesión y cualquier operación responden un error de cuenta desactivada. La baja es reversible por decisión del administrador de plataforma. |
+| Administrador de plataforma | Solo moderación y gestión de cuentas (centro de administración). No envía mensajes ni participa en chats. |
 
 ---
 
@@ -321,7 +324,25 @@ Chatly maneja dos tipos de conversación:
 - Las confirmaciones de lectura consideran a los participantes elegibles según el periodo en que el mensaje fue enviado.
 - Los mensajes de sistema también cuentan para lectura/no leídos.
 
-### 3.12 Encuestas
+### 3.12 Reportar un mensaje
+
+Un usuario puede reportar el mensaje de **otra persona** cuando infringe las normas (insultos, amenazas, acoso u otro motivo).
+
+#### Cómo funciona
+
+1. En el chat, al pasar por un mensaje ajeno aparecen sus acciones; una de ellas es **Reportar** (banderita).
+2. El usuario elige el motivo (Insulto, Amenaza, Acoso u Otro) y opcionalmente añade un detalle de hasta 500 caracteres.
+3. La aplicación guarda una copia del mensaje tal como estaba al reportarse; el administrador juzga lo que se reportó aunque el autor lo edite o borre después.
+4. Cada usuario puede reportar un mismo mensaje una sola vez.
+
+#### Qué ocurre después
+
+- El **administrador de plataforma** recibe un aviso en tiempo real con el reporte nuevo: el mensaje reportado, quién lo reportó y quién lo envió.
+- El admin puede **descartar** el reporte (si el mensaje no infringe nada) o **dar de baja la cuenta** del autor.
+- La baja de cuenta es lógica y reversible: la cuenta no puede iniciar sesión ni usar la aplicación, pero sus mensajes permanecen en los chats.
+- El usuario no recibe respuesta directa del resultado: la decisión es interna de moderación.
+
+### 3.13 Encuestas
 
 Las encuestas se crean dentro de una conversación como mensajes de tipo encuesta.
 
@@ -348,7 +369,7 @@ Las encuestas se crean dentro de una conversación como mensajes de tipo encuest
 - Se muestran opciones, conteos y votantes.
 - Los resultados se actualizan en tiempo real.
 
-### 3.13 Notificaciones visuales
+### 3.14 Notificaciones visuales
 
 Chatly usa avisos visuales internos en la interfaz. No usa notificaciones push en esta V1.
 
@@ -357,9 +378,23 @@ Se notifican visualmente, entre otros casos:
 - Nuevos mensajes y actividad de conversación.
 - Nueva solicitud de unión para el administrador.
 - Resolución o expiración de una solicitud para el solicitante.
+- Reporte de mensaje nuevo para el administrador de plataforma.
 - Cambios relevantes que la interfaz recibe por tiempo real.
 
-### 3.14 Modo offline / PWA
+### 3.15 Centro de administración
+
+La cuenta de **administrador de plataforma** tiene una vista propia (`/admin`, entrada «Administración» en el carril de navegación) con dos pestañas:
+
+- **Reportes:** bandeja de reportes pendientes con el mensaje reportado (con su contexto), el denunciante y el autor; botones «Descartar» y «Dar de baja la cuenta» con confirmación; historial de reportes resueltos.
+- **Usuarios:** listado de cuentas con filtro por alias o nombre; acciones «Hacer admin» / «Quitar admin», «Dar de baja» y «Reactivar cuenta», todas con confirmación previa.
+
+Reglas del administrador de plataforma:
+
+- No puede chatear: su navegación no muestra Chats ni Descubrir y la API rechaza cualquier operación conversacional.
+- No puede actuar sobre su propia cuenta ni sobre otras cuentas de administración (ni darlas de baja ni cambiarles el rol), salvo degradar a otro admin siempre que quede al menos uno.
+- Toda acción de administración queda registrada en la auditoría.
+
+### 3.16 Modo offline / PWA
 
 La aplicación es instalable como PWA y tiene soporte offline limitado.
 
@@ -517,6 +552,7 @@ Perfil de usuario visible/gestionado por la aplicación.
 | `ruta_avatar` | `text` | Ruta del avatar vigente en Storage. |
 | `fecha_nacimiento` | `date` | Fecha de nacimiento. |
 | `genero` | `text` | `femenino` o `masculino`. |
+| `rol` | `text` | Rol de plataforma: `user` (por defecto) o `admin` (administrador de plataforma, solo moderación). Distinto del rol de grupo de `miembros_conversacion.rol`. |
 | `visibilidad_publica` | `boolean` | Controla recomendaciones y visibilidad de intereses. |
 | `alias_cambiado_en` | `timestamptz` | Último cambio de alias. |
 | `correo_verificado_en` | `timestamptz` | Espejo de verificación de correo. |
@@ -834,6 +870,34 @@ Restricciones clave:
 - Solo solicitudes a grupos.
 - El estado y el motivo deben ser coherentes.
 - Las solicitudes pendientes vencen a los 14 días.
+
+#### 5.4.6 `reportes_mensaje`
+
+Reportes de mensajes para moderación (Iteración 10). El reporte guarda una instantánea del mensaje reportado.
+
+| Campo | Tipo | Descripción |
+|---|---|---|
+| `id` | `uuid` PK | Identificador del reporte. |
+| `mensaje_id` | `uuid` FK a `mensajes(id)`, on delete cascade | Mensaje reportado. |
+| `conversacion_id` | `uuid` FK a `conversaciones(id)` | Chat donde ocurrió. |
+| `reportado_por` | `uuid` FK a `perfiles(id)` | Denunciante. |
+| `autor_mensaje_id` | `uuid` FK a `perfiles(id)` | Autor del mensaje (posible sancionado). |
+| `tipo_mensaje` | `text` | `text` o `poll` (instantánea). |
+| `contenido_mensaje` | `text` | Contenido del mensaje al momento del reporte (1–4.000). |
+| `motivo` | `text` | `insulto`, `amenaza`, `acoso` u `otro`. |
+| `detalle` | `text` | Detalle opcional del denunciante (≤ 500). |
+| `estado` | `text` | `pending` o `resolved`. |
+| `resuelto_por` | `uuid` FK | Admin que resolvió. |
+| `resuelto_en` | `timestamptz` | Fecha de resolución. |
+| `accion_tomada` | `text` | `none` (descartado) o `account_deleted` (baja del autor). |
+| `notas_admin` | `text` | Notas internas del admin (≤ 500). |
+| `creado_en` / `actualizado_en` | `timestamptz` | Timestamps. |
+
+Restricciones clave:
+- Un reporte por usuario y mensaje (índice único).
+- Sin `DELETE`: el historial de moderación permanece.
+- RLS: insertar solo el propio reporte; leer el propio o todo si es admin de plataforma; actualizar solo el admin (USING + WITH CHECK).
+- El trigger `trg_reportes_notificar_creacion` avisa a todos los admins activos por Realtime (`moderation.report_created`).
 
 ---
 
