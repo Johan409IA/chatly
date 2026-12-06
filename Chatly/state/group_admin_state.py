@@ -555,7 +555,8 @@ class GroupAdminState(rx.State):
         self.is_working = False
         if status == 401:
             return rx.redirect("/login")
-        if status not in (200, 201):
+        # Expulsar responde 204 y añadir 201: ambos son éxito.
+        if status not in (200, 201, 204):
             self.admin_error = self._error_text(body, status)
             return []
         self.admin_message = "Integrantes actualizados."
