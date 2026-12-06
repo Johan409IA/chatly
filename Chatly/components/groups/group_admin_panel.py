@@ -72,27 +72,27 @@ def _request_row(item: AdminRequestItem) -> rx.Component:
     )
 
 
-def _publish_form() -> rx.Component:
+def _edit_form() -> rx.Component:
+    """Edita nombre, descripción e intereses sin publicar (Iteración 11)."""
     return rx.vstack(
-        rx.text("Grupo descubrible", class_name="chatly-chat__info-section-title"),
+        rx.text("Editar grupo", class_name="chatly-chat__info-section-title"),
         rx.text(
-            "Publícalo para que aparezca en Descubrir por intereses compartidos.",
+            "Cambia el nombre, la descripción y los intereses del grupo.",
             class_name="chatly-chat__info-copy",
         ),
-        rx.cond(
-            GroupAdminState.is_discoverable,
-            rx.text(
-                "Este grupo es descubrible ahora mismo.",
-                class_name="chatly-discover__ok",
-            ),
-            rx.fragment(),
+        rx.input(
+            value=GroupAdminState.group_name_draft,
+            on_change=GroupAdminState.set_group_name_draft,
+            placeholder="Nombre del grupo (3–40 caracteres)",
+            class_name="chatly-chat__report-input",
+            aria_label="Nombre del grupo",
         ),
         rx.text_area(
             value=GroupAdminState.description,
             on_change=GroupAdminState.set_description,
             placeholder="Descripción (10–300 caracteres)",
-            class_name="chatly-discover__search-input",
-            aria_label="Descripción pública del grupo",
+            class_name="chatly-chat__report-input",
+            aria_label="Descripción del grupo",
         ),
         rx.hstack(
             rx.text("Intereses", class_name="chatly-chat__info-section-title"),
@@ -105,6 +105,37 @@ def _publish_form() -> rx.Component:
             wrap="wrap",
             spacing="2",
         ),
+        rx.button(
+            "Guardar cambios",
+            on_click=GroupAdminState.save_group_changes,
+            disabled=GroupAdminState.is_saving,
+            class_name="chatly-discover__cta",
+            size="1",
+            type="button",
+        ),
+        align="start",
+        spacing="2",
+        width="100%",
+        class_name="chatly-chat__info-card",
+    )
+
+
+def _publish_section() -> rx.Component:
+    return rx.vstack(
+        rx.text("Grupo descubrible", class_name="chatly-chat__info-section-title"),
+        rx.text(
+            "Publícalo para que aparezca en Descubrir por intereses compartidos. "
+            "La descripción e intereses se editan arriba.",
+            class_name="chatly-chat__info-copy",
+        ),
+        rx.cond(
+            GroupAdminState.is_discoverable,
+            rx.text(
+                "Este grupo es descubrible ahora mismo.",
+                class_name="chatly-discover__ok",
+            ),
+            rx.fragment(),
+        ),
         rx.hstack(
             rx.button(
                 "Publicar grupo",
@@ -112,6 +143,7 @@ def _publish_form() -> rx.Component:
                 disabled=GroupAdminState.is_saving,
                 class_name="chatly-discover__cta",
                 size="1",
+                type="button",
             ),
             rx.button(
                 "Dejar de publicar",
@@ -120,6 +152,7 @@ def _publish_form() -> rx.Component:
                 size="1",
                 variant="ghost",
                 color_scheme="red",
+                type="button",
             ),
             spacing="2",
         ),
@@ -157,7 +190,8 @@ def group_admin_panel() -> rx.Component:
     return rx.cond(
         GroupAdminState.is_admin,
         rx.vstack(
-            _publish_form(),
+            _edit_form(),
+            _publish_section(),
             _requests_inbox(),
             rx.cond(
                 GroupAdminState.admin_error != "",

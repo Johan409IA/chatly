@@ -2,8 +2,9 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
+from Chatly.backend.core.errors import DomainError, ErrorCode
 from Chatly.backend.schemas.profile import InterestTagDTO
 
 
@@ -205,16 +206,35 @@ class DirectConversationResponse(BaseModel):
 
 
 class CreateGroupBody(BaseModel):
-    """Cuerpo de `POST /api/conversations/groups` (§7.3, Q87–Q89)."""
+    """Cuerpo de `POST /api/conversations/groups` (§7.3, Q87–Q89, Iteración 11)."""
 
     name: str = Field(min_length=3, max_length=40)
     member_ids: list[UUID] = Field(default_factory=list)
+    interest_ids: list[UUID] = Field(default_factory=list)
 
 
-class RenameGroupBody(BaseModel):
-    """Cuerpo de `PATCH /api/conversations/{id}` (§7.5, Q87)."""
+class UpdateGroupBody(BaseModel):
+    """Cuerpo de `PATCH /api/conversations/{id}` (§7.5, Iteración 11).
 
-    name: str = Field(min_length=3, max_length=40)
+    Todo opcional, pero al menos un campo: renombrar, editar la descripción o
+    reemplazar los intereses del grupo sin tocar su descubribilidad. Las
+    reglas de rango las aplica `ConversationRepository.update_group`, la
+    misma fuente que `set_discoverability`.
+    """
+
+    name: str | None = Field(default=None, min_length=3, max_length=40)
+    description: str | None = Field(default=None, max_length=300)
+    interest_ids: list[UUID] | None = None
+
+    @model_validator(mode="after")
+    def _check_at_least_one(self) -> "UpdateGroupBody":
+        if self.name is None and self.description is None and self.interest_ids is None:
+            raise DomainError(
+                ErrorCode.VALIDATION_ERROR,
+                "Indica el nombre, la descripción o los intereses a actualizar.",
+                status_code=422,
+            )
+        return self
 
 
 class AddMemberBody(BaseModel):
