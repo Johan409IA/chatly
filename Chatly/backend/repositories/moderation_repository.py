@@ -27,16 +27,23 @@ from Chatly.backend.schemas.moderation import AdminUserItem, ReportItem
 
 _MOTIVOS = frozenset({"insulto", "amenaza", "acoso", "otro"})
 _PAGE_SIZE = 50
+# Prefijo de la instantánea de los mensajes sin contenido de texto: las
+# encuestas viven en `encuestas` y `mensajes.contenido` es NULL, mientras que
+# `ck_reportes_mensaje_contenido` exige entre 1 y 4000 caracteres.
+_POLL_SNAPSHOT_PREFIX = "Encuesta: "
 
 # El reporte congela la instantánea del mensaje: el admin no es miembro de la
 # conversación (RLS de `mensajes`) y el autor podría editar o borrar después.
 # RLS de `mensajes` ya limita la lectura al periodo de membresía del actor,
-# que es el propio reportante.
+# que es el propio reportante. La pregunta de la encuesta se une aquí porque
+# el mensaje de tipo `poll` no tiene texto propio.
 _REPORTABLE_MESSAGE_SQL = text(
     """
-    select id, conversacion_id, autor_id, tipo, contenido, eliminado_en
-    from public.mensajes
-    where id = :message_id
+    select m.id, m.conversacion_id, m.autor_id, m.tipo, m.contenido,
+           m.eliminado_en, e.pregunta as encuesta_pregunta
+    from public.mensajes m
+    left join public.encuestas e on e.mensaje_id = m.id
+    where m.id = :message_id
     """
 )
 
@@ -195,6 +202,12 @@ class ModerationRepository:
                 raise ForbiddenError("Este mensaje no se puede reportar.")
             if row.autor_id == actor:
                 raise ForbiddenError("No puedes reportar tu propio mensaje.")
+            content = row.contenido
+            if not content:
+                # Encuestas (y cualquier mensaje sin texto): la instantánea usa
+                # la pregunta, porque la columna exige contenido no vacío.
+                pregunta = (row.encuesta_pregunta or "").strip()
+                content = _POLL_SNAPSHOT_PREFIX + (pregunta or "sin pregunta")
             try:
                 inserted = (
                     await session.execute(
@@ -205,7 +218,7 @@ class ModerationRepository:
                             "actor_id": actor,
                             "author_id": row.autor_id,
                             "message_type": row.tipo,
-                            "content": row.contenido,
+                            "content": content,
                             "reason": reason,
                             "detail": detail,
                         },

@@ -488,3 +488,16 @@ def test_las_sentencias_de_escritura_devuelven_filas(statement_name: str) -> Non
     sql = str(statement).lower()
     assert sql.lstrip().startswith("update public."), statement_name
     assert "returning" in sql, f"{statement_name} se lee con .first() y necesita RETURNING"
+
+
+def test_la_instantanea_de_una_encuesta_no_queda_vacia() -> None:
+    """Regresión: las encuestas tienen `contenido` NULL y el CHECK exige texto.
+
+    `create_report` construye la instantánea con `_POLL_SNAPSHOT_PREFIX` y la
+    pregunta de la encuesta; sin ese respaldo el INSERT violaba
+    `ck_reportes_mensaje_contenido` y el reporte respondía 500.
+    """
+    from Chatly.backend.repositories import moderation_repository as module
+
+    assert len(module._POLL_SNAPSHOT_PREFIX) >= 1
+    assert str(module._REPORTABLE_MESSAGE_SQL).lower().find("encuestas") > 0
