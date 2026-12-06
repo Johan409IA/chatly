@@ -4,33 +4,34 @@ Memoria del proyecto entre sesiones de agente. Máximo ~50 líneas.
 
 ## Estado actual
 
-- **Iteración 10 desplegada (2026-12-06)**: moderación con rol admin. Rama `feature/iteracion-10-moderacion-admin` → PR #45 a `develop` → PR `release:` #46 a `main` → develop fast-forward (`c16cb79`, iguales). Render en vivo con `/api/health` 200 y `/api/admin/reports` montado (401 sin sesión).
-- Migración `0020_rol_admin_reportes` **aplicada y verificada (upgrade→downgrade→upgrade)** en Supabase (Johan la aprobó en la revisión del plan): `perfiles.rol` ('user'/'admin'), tabla `reportes_mensaje` con **instantánea del mensaje** (el admin no es miembro del chat y el autor puede editar/borrar después), `app.is_platform_admin()`, RLS con USING+WITH CHECK, política `perfiles_moderacion_admin`, evento `moderation.report_created` en la lista blanca de `publish_social_event`, y admin excluido de `perfiles_publicos`/`buscar_usuario_por_correo`.
-- Cuenta admin dedicada creada por seed: `g27420716@gmail.com` (alias `chatly_admin`), **ya verificada** (`create_confirmed_user`, sin correo), rol 'admin', **no chatea** (`admin_cannot_chat` vía `require_chatting_actor`, helper único aplicado a mensajes/grupos/reacciones/votos/solicitudes). Contraseña solo en env (`ADMIN_ACCOUNT_PASSWORD`, documentada en `.env.example`; **falta añadirla en Render**, no bloquea porque la cuenta ya existe).
-- Centro de administración `/admin`: bandeja de reportes (mensaje+denunciante+autor, descartar o dar de baja con confirmación dura), historial, usuarios (baja/reactivar, promover/degradar; no self, no admins, no último admin). El carril oculta Chats/Descubrir para admin; `/` y `/conversations` redirigen a `/admin` tras cargar el rol.
-- Baja de cuenta = soft delete (`eliminado_en`): login y `require_verified_actor` responden `account_deleted`; reversible.
-- Pendiente: **E2E playwright-cli de la tanda 10** (reportar con Keller → bandeja admin → descartar y baja; 401/admin_required en producción) y prueba manual multi-sesión del aviso Realtime.
-- **Iteración 11 planeada** (plan aprobado): gestión de grupos desde la UI (expulsar/añadir/salir/renombrar — backend ya existía, faltaba el 100% de la UI; placeholder de `_conversation_info`), editar descripción/intereses de grupo sin publicar (ampliar `PATCH /api/conversations/{id}`), perfil de terceros con avatar y `peer_id` (cierra limitación MEMORY anterior), chips de intereses con selección fuerte (patrón de auth.css en profile.css y descubrir.css), responsive 360/768/1280 estilo WhatsApp (drawer de info en ≤1180px, modal de perfil full-screen, breakpoints en descubrir.css y profile.css).
-- Desplegada en Render: https://chatly-3lh3.onrender.com (Docker, Free, auto-deploy desde `main`). `.css` de `assets/` NO admite encabezado `#` (lightningcss): usar `/* */`.
+- **Iteración 11 desplegada (2026-12-06)**: gestión de grupos y UX. Ramas `feature/iteracion-11-...` → PR #49 a `develop` → release #50 a `main` → develop fast-forward (`458deff`, iguales).
+- **Gestión de grupos en la UI** (backend ya existía): lista de integrantes con avatar y badge Admin en `_conversation_info`; expulsar (DELETE members, confirmación inline), añadir por alias (buscador en `GroupAdminState`), salir del grupo (POST leave `keep_history`), todo refrescando `ConversationState.load_conversation_detail`.
+- **Editar grupo sin publicar**: `PATCH /api/conversations/{id}` con `UpdateGroupBody` (name/description/interest_ids, ≥1 campo) → `ConversationRepository.update_group`, que reutiliza `_validate_group_interests`/`_replace_group_interests` (helpers compartidos con `set_discoverability`) y audita `grupo_actualizado`; el nombre sigue emitiendo `name_changed`. `CreateGroupBody.interest_ids` opcional (0–5). Formulario «Editar grupo» en `group_admin_panel` + intereses en el compositor.
+- **Perfil de terceros**: `handle_conversation_detail_result` resuelve `peer_*` para directos (necesita `current_user_id` de `/api/me`) y `group_members` para grupos; el nombre del encabezado abre el perfil público en directos (`open_current_profile`) o la info del grupo (`toggle_info_panel`). El panel público ya pinta avatar e iniciales; edad/género no dependen de `age>0`.
+- **Intereses con selección fuerte**: `.chatly-profile__chip--on` y `.chatly-discover__tag--selected` con gradiente+anillo+glow+escala (patrón de auth.css).
+- **Responsive estilo WhatsApp**: `chatly-chat__info` es drawer fijo en ≤1180px (clase `chatly-chat--info-open`, botón de cierre `chatly-chat__info-close`); modal de perfil público full-screen ≤480px; breakpoints nuevos en `descubrir.css` (720/480) y `profile.css` (640/480).
+- **Iteración 10** (2026-12-06): rol admin de plataforma (`perfiles.rol`), `reportes_mensaje` con instantánea + RLS, centro `/admin` (reportes, descartar/baja lógica, usuarios, promover/degradar), aviso `moderation.report_created`, admin sin chats (`admin_cannot_chat`). Migración `0020` aplicada y probada. Cuenta admin `g27420716@gmail.com` desde el seed (`ADMIN_ACCOUNT_PASSWORD`; **falta añadirla en Render**, no bloquea: la cuenta ya existe).
+- Pendiente: **E2E playwright-cli de las tandas 10 y 11** (reporte→bandeja admin→descarta/baja; expulsar/añadir/salir/editar grupo; perfil de terceros; viewports 360/768/1280).
+- Desplegada en Render: https://chatly-3lh3.onrender.com (Docker, Free, auto-deploy desde `main`). `.css` de `assets/` NO admite encabezado `#`: usar `/* */`.
 
 ## Decisiones (y por qué)
 
 - Nombres en español para tablas/columnas; inglés para clases/funciones/variables; campos del contrato de API en inglés.
-- Repo-enforces: reglas en repositorios dentro de `actor_transaction` con RLS; deps (`require_admin_actor`, `require_chatting_actor`) solo gate de entrada; `get_actor_status` es la fuente única del rol/estado del actor.
-- Roadmap §1 «sin reportes ni moderación en V1» quedó superado (2026-12-05, decisión de Johan): moderación básica en V1, sin bloqueos ni sanciones automáticas (docs chatly.md Parte III, api-contracts §18, authorization-matrix §1/§5.1b).
-- Rate limit de reportes 10/min (`rate_limit_report_create_per_minute`); `_check` de rate_limits resuelve límites de forma perezosa (los dobles de Settings en tests solo definen los suyos).
-- Fix WebSocket/Render: un solo worker de granian, sin Redis. Fix Realtime navegador: `onHeartbeat`, config vía `GET /api/config` (nada serializado en el bundle).
-- Var de estado Reflex: **no usar `field(default_factory=...)`** ni propiedades de dataclass en render (usar default instancia y `rx.cond`); las funciones Python no pueden iterar Vars (usar slicing/`.upper()`).
+- Repo-enforces: reglas en repositorios dentro de `actor_transaction` con RLS; deps (`require_admin_actor`, `require_chatting_actor`) solo gate de entrada; `get_actor_status` fuente única del rol/estado del actor.
+- Roadmap §1 «sin reportes ni moderación en V1» superado (2026-12-05): moderación básica en V1 (chatly.md Parte III, api-contracts §18, authorization-matrix §1/§5.1b).
+- Una sola fuente para reglas de grupo: `_validate_group_interests`/`_replace_group_interests` las usan publicar, editar y crear.
+- Var de estado Reflex: **no usar `field(default_factory=...)`** ni propiedades de dataclass en render; funciones Python no iteran Vars (slicing/`.upper()`); `rx.cond` dentro de `on_click` no: usar un evento que decida.
+- Fix WebSocket/Render: un solo worker de granian, sin Redis. Realtime navegador: `onHeartbeat` y config por `GET /api/config` (nada serializado en el bundle).
 
 ## Aprendizajes y errores a evitar
 
-- Política UPDATE sin USING matchea 0 filas (silencioso): siempre USING + WITH CHECK y probar el flujo completo bajo RLS.
+- Política UPDATE sin USING matchea 0 filas (silencioso): siempre USING + WITH CHECK y probar el flujo bajo RLS.
 - `INSERT/UPDATE ... RETURNING` bajo RLS exige pasar también la política SELECT.
-- El botón de perfil público solo activo con `selected_recipient_id` (limitación conocida; se corrige en Iteración 11 con `peer_id`).
+- `_GROUP_STATE_SQL` ahora devuelve `descripcion` e `intereses` (array de ids): el detalle de edición no necesita consultas extra.
 - SQLAlchemy text() + cast: `:param::int` no es bindparam; usar `cast(:param as int)`.
 - Dockerfile de Render: toda variable obligatoria de `Settings` necesita marcador ficticio en `RUN ... reflex export`.
 - Tests con dobles no ejercitan RLS/Storage: validar en vivo como `chatly_app`; `SUPABASE_SERVICE_ROLE_KEY` solo en backend/seed.
-- Windows: `PYTHONIOENCODING=utf-8` para alembic/reflex export; `pytest tests/unit` (integración se cuelga sin red); al ejecutar `scripts/seed_demo.py` con `uv run` hace falta `PYTHONPATH=.`
-- `rx.cond` no acepta `== False` (E712): usar `~var`. Plan Free de Render: cold start ~1 min tras 15 min sin tráfico; build del deploy tarda ~10 min.
+- Windows: `PYTHONIOENCODING=utf-8` para alembic/reflex; `pytest tests/unit`; `PYTHONPATH=.` para el seed.
+- `rx.cond` no acepta `== False` (E712): usar `~var`. Plan Free de Render: cold start ~1 min; build del deploy ~10 min.
 - Violación de RLS → 42501; con GRANT y sin políticas → 0 filas. Trigger que actualiza tabla con RLS → SECURITY DEFINER.
-- El seed reejecutado no duplica (idempotente por claves naturales); `_actor_rows` exige RETURNING.
+- El seed reejecutado no duplica (claves naturales); `_actor_rows` exige RETURNING.
