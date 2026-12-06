@@ -106,6 +106,47 @@ async def push_presence_update(user_id: str, subject_id: str, online: bool) -> i
     return delivered
 
 
+async def push_admin_reports(user_id: str) -> int:
+    """Recarga la bandeja de reportes del admin y la empuja a sus pestañas.
+
+    Se llama al recibir `moderation.report_created` (Iteración 10). El backend
+    es quien consulta `reportes_mensaje` bajo RLS —el navegador nunca aporta el
+    contenido— y el resultado se aplica a `AdminState` para que el reporte
+    aparezca sin refrescar. Si el actor no es admin, la consulta no devuelve
+    filas y no hay nada que empujar.
+    """
+    registry = get_realtime_registry()
+    app = registry.app
+    if app is None:
+        return 0
+
+    from Chatly.state.admin_state import AdminState
+
+    try:
+        from Chatly.backend.repositories.moderation_repository import get_moderation_repository
+
+        reports = await get_moderation_repository().list_reports(user_id, status="pending")
+        payload = [report.model_dump(mode="json") for report in reports]
+    except Exception:
+        logger.warning("No se pudo recargar la bandeja de reportes", exc_info=True)
+        return 0
+
+    delivered = 0
+    for token in await registry.tokens_for(user_id):
+        try:
+            async with app.modify_state(BaseStateToken(ident=token, cls=AdminState)) as root:
+                substate = root.get_substate(AdminState._get_substate_path()[1:])
+                if substate is not None:
+                    substate.apply_pending_reports(payload)
+            delivered += 1
+        except RuntimeError:
+            logger.debug("Realtime sin namespace de eventos; se omite el push")
+            return delivered
+        except Exception:
+            logger.warning("No se pudo empujar la bandeja de reportes", exc_info=True)
+    return delivered
+
+
 async def push_discover_invalidations(
     user_id: str, people_ids: list[str], group_ids: list[str]
 ) -> int:
