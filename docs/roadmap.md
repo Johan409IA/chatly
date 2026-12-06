@@ -39,7 +39,7 @@ No se exige soportar miles de usuarios, ofrecer SLA ni operar como servicio come
 ### Alcance social que debe respetarse
 
 - No se implementarán amistades, seguidores, solicitudes de contacto ni solicitudes para iniciar conversaciones.
-- No se implementarán bloqueo, reportes ni moderación avanzada en V1.
+- ~~No se implementarán bloqueo, reportes ni moderación avanzada en V1.~~ Superado el 2026-12-05 (decisión de Johan): la V1 incluye **moderación básica** — reporte de mensajes de otros usuarios, bandeja de reportes para el admin de plataforma y baja lógica reversible de cuentas que incumplan las normas. Quedan fuera el bloqueo entre usuarios, las sanciones automáticas y la moderación avanzada.
 - Las recomendaciones se basarán exclusivamente en intereses coincidentes; no se usará IA ni un algoritmo complejo.
 - La sección social reutilizará perfiles, conversaciones y grupos existentes. No se creará una entidad independiente de «Comunidad» ni un sistema social paralelo.
 

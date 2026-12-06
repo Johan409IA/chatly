@@ -19,6 +19,7 @@ Este documento amplía la matriz original para contemplar perfiles públicos, in
 | Visitante                         | `anon`                                                   | Ninguna                                                  | `/api/health`, registro, login, confirmación y recuperación. Sin lectura de tablas de negocio.                                               |
 | Usuario autenticado no verificado | `authenticated` en Realtime/Storage; `chatly_app` en API | JWT válido, pero `perfiles.correo_verificado_en IS NULL` | Puede gestionar su perfil propio y completar el registro. No puede utilizar chats ni Descubrir.                                              |
 | Usuario autenticado y verificado  | `authenticated` en Realtime/Storage; `chatly_app` en API | JWT válido y correo confirmado                           | Puede utilizar chats, búsquedas, Descubrir, perfiles e intereses según visibilidad y reglas de cada recurso.                                 |
+| Admin de plataforma (Iteración 10) | `authenticated` en Realtime; `chatly_app` en API         | JWT válido, `perfiles.rol = 'admin'`, cuenta activa       | Exclusivamente moderación: bandeja de reportes, baja/reactivar cuentas y promover/degradar admins. **No chatea** (`admin_cannot_chat`) y queda fuera de búsquedas, Descubrir y perfiles públicos. La cuenta se crea solo desde el seed. |
 | Backend                           | `chatly_app`                                             | `app.current_actor_id()` establecido por transacción     | Acceso de negocio sujeto a RLS y a las reglas de servicio. Nunca tiene `BYPASSRLS` ni es propietario de las tablas.                          |
 | Job de expiración                 | `pg_cron` ejecutado como `chatly_app`                    | Sin suplantar a un usuario; `resuelta_por = NULL`        | Solo puede expirar solicitudes cuyo vencimiento ya ocurrió. No tiene permisos generales de administración.                                   |
 | Migraciones y semillas            | Rol propietario/administrativo controlado                | Credenciales de despliegue                               | DDL, políticas, catálogo inicial de intereses y datos demo. No se utiliza en las peticiones normales.                                        |
@@ -510,6 +511,11 @@ Leyenda: **Sí** = permitido con sus reglas; **No** = denegado; **Período** = f
 | Cancelar solicitud propia                      |                                                                                  No |                               No |               No |                                                             No |                — |
 | Ver historial «Mis solicitudes»                |                                                                     No hay interfaz |                               No |  No hay interfaz |                                                No hay interfaz |                — |
 | Enviar mensaje/reaccionar/votar                |                                                                                   — |                                — | Sí, según reglas |                                                             No |               No |
+| Reportar un mensaje ajeno (Iteración 10)       |                                                                                  Sí |                               No |                — |                                                             No |               No |
+| Ver bandeja de reportes                        |                                             Admin de plataforma |                               No |                No |                                                             No |               No |
+| Descartar reporte / dar de baja al autor       |                                             Admin de plataforma |                               No |                No |                                                             No |               No |
+| Listar cuentas, baja/reactivar, promover/degradar |                                      Admin de plataforma |                               No |                No |                                                             No |               No |
+| Chatear siendo admin de plataforma             |                                                                                  No (`admin_cannot_chat`) |                               No |                No |                                                             No |               No |
 | Enviar `typing`                                |                                                                                   — |                                — |               Sí |                                                             No |               No |
 | Publicar presencia propia                      |                                                                                  Sí |                               No |                — |                                                              — |                — |
 | Ver presencia de otro usuario                  |                        Si ambos perfiles están verificados y el objetivo es público |                               No |                — |                                                              — |                — |
@@ -554,7 +560,41 @@ Reglas:
 - El backend puede leer el perfil del actor y, para una búsqueda/consulta autorizada, perfiles no eliminados cuando el actor está verificado. La API controla qué campos devuelve.
 - `fecha_nacimiento` solo se devuelve en `ProfileMe`. No se devuelve el correo en perfiles públicos ni búsquedas.
 - `visibilidad_publica` se puede cambiar únicamente por el propietario del perfil. No controla la descubribilidad de los grupos que administra.
-- No hay política de `DELETE`; Q42 excluye eliminación de cuentas en V1.
+- No hay política de `DELETE`; la V1 solo permite la **baja lógica** reversible (`eliminado_en`) decidida por moderación (Iteración 10).
+- Moderación (0020): la política `perfiles_moderacion_admin` (`using/with check (app.is_platform_admin())`) permite al admin de plataforma escribir solo `eliminado_en` y `rol` de otros perfiles; el `SET` acotado vive en `ModerationRepository` y cada acción se audita.
+
+### 5.1b `reportes_mensaje` (Iteración 10)
+
+```sql
+alter table public.reportes_mensaje enable row level security;
+
+create policy reportes_insert_propio on public.reportes_mensaje
+    for insert to chatly_app
+    with check (
+        reportado_por = (select app.current_actor_id())
+        and (select app.is_verified_actor())
+    );
+
+create policy reportes_select_autor_o_admin on public.reportes_mensaje
+    for select to chatly_app
+    using (
+        reportado_por = (select app.current_actor_id())
+        or (select app.is_platform_admin())
+    );
+
+create policy reportes_update_admin on public.reportes_mensaje
+    for update to chatly_app
+    using ((select app.is_platform_admin()))
+    with check ((select app.is_platform_admin()));
+```
+
+Reglas:
+
+- `app.is_platform_admin()` es `SECURITY DEFINER` y exige `rol = 'admin'`, `eliminado_en IS NULL` y actor verificado; es el paralelo de `app.is_active_admin()` (rol de grupo) a nivel de plataforma.
+- El UPDATE exige `USING` **y** `WITH CHECK`: sin `USING` la política SELECT gobierna las filas existentes y un `UPDATE ... WHERE` puede descartar todas en silencio (lección de 0016).
+- Sin `DELETE`: el historial de moderación permanece.
+- El reporte congela una instantánea del mensaje (`contenido_mensaje`): el admin no es miembro de la conversación, así que la RLS de `mensajes` no le aplica y el autor podría editar o borrar después de ser reportado.
+- El trigger `trg_reportes_notificar_creacion` publica `moderation.report_created` a todos los admins activos vía `app.publish_social_event` (lista blanca ampliada en 0020).
 
 ### 5.2 `contactos_usuario`
 

@@ -19,17 +19,24 @@ _DISCOVER_SCOPE = "discover"
 _JOIN_CREATE_SCOPE = "join_request_create"
 _JOIN_QUERY_SCOPE = "join_request_query"
 _AVATAR_UPLOAD_SCOPE = "avatar_upload"
+_REPORT_CREATE_SCOPE = "report_create"
 AvatarActor = Annotated[Actor, Depends(require_actor)]
 
 
 def _check(scope: str, actor: Actor) -> None:
     settings = get_settings()
-    limit = {
-        _DISCOVER_SCOPE: settings.rate_limit_discover_per_minute,
-        _JOIN_CREATE_SCOPE: settings.rate_limit_join_request_create_per_minute,
-        _JOIN_QUERY_SCOPE: settings.rate_limit_join_request_query_per_minute,
-        _AVATAR_UPLOAD_SCOPE: settings.rate_limit_avatar_upload_per_minute,
-    }[scope]
+    # Lookup perezoso: los dobles de Settings en pruebas solo definen los
+    # límites que su endpoint usa.
+    if scope == _DISCOVER_SCOPE:
+        limit = settings.rate_limit_discover_per_minute
+    elif scope == _JOIN_CREATE_SCOPE:
+        limit = settings.rate_limit_join_request_create_per_minute
+    elif scope == _JOIN_QUERY_SCOPE:
+        limit = settings.rate_limit_join_request_query_per_minute
+    elif scope == _AVATAR_UPLOAD_SCOPE:
+        limit = settings.rate_limit_avatar_upload_per_minute
+    else:
+        limit = settings.rate_limit_report_create_per_minute
     get_rate_limiter().check(f"{scope}:{actor.id}", limit=limit)
 
 
@@ -51,3 +58,8 @@ async def join_request_query_rate_limit(actor: VerifiedActor) -> None:
 async def avatar_upload_rate_limit(actor: AvatarActor) -> None:
     """Límite de cargas de fotografía: 10/min por actor autenticado."""
     _check(_AVATAR_UPLOAD_SCOPE, actor)
+
+
+async def report_create_rate_limit(actor: VerifiedActor) -> None:
+    """Límite de reportes de mensajes (10/min): evita inundar la bandeja."""
+    _check(_REPORT_CREATE_SCOPE, actor)

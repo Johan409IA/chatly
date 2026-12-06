@@ -36,6 +36,9 @@ class _StubProfileRepository:
         self.calls += 1
         return self.verified
 
+    async def get_actor_status(self, user_id: str) -> tuple[str, bool]:
+        return ("user", False)
+
 
 @pytest.fixture
 def stub(monkeypatch) -> _StubVerifier:

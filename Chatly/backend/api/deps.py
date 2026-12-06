@@ -35,6 +35,10 @@ from Chatly.backend.repositories.message_repository import (
     MessageRepository,
     get_message_repository,
 )
+from Chatly.backend.repositories.moderation_repository import (
+    ModerationRepository,
+    get_moderation_repository,
+)
 from Chatly.backend.repositories.poll_repository import (
     PollRepository,
     get_poll_repository,
@@ -94,7 +98,26 @@ async def require_verified_actor(
     actor: Annotated[Actor, Depends(require_actor)],
     profiles: ProfileRepositoryDep,
 ) -> Actor:
-    """Actor con el correo confirmado; `403 email_not_verified` si no lo está (Q15)."""
+    """Actor con el correo confirmado; `403 email_not_verified` si no lo está (Q15).
+
+    Una cuenta dada de baja por moderación (`perfiles.eliminado_en`) se
+    distingue: `403 account_deleted` en lugar del aviso de verificación, para
+    que el frontend muestre el mensaje correcto.
+    """
+    status = await profiles.get_actor_status(str(actor.id))
+    if status is None:
+        raise DomainError(
+            ErrorCode.EMAIL_NOT_VERIFIED,
+            "Confirma tu correo para usar el chat.",
+            status_code=403,
+        )
+    role, deleted = status
+    if deleted:
+        raise DomainError(
+            ErrorCode.ACCOUNT_DELETED,
+            "Tu cuenta ha sido desactivada por incumplir las normas de la comunidad.",
+            status_code=403,
+        )
     if not await profiles.is_verified(str(actor.id)):
         raise DomainError(
             ErrorCode.EMAIL_NOT_VERIFIED,
@@ -105,6 +128,48 @@ async def require_verified_actor(
 
 
 VerifiedActor = Annotated[Actor, Depends(require_verified_actor)]
+
+
+async def require_admin_actor(
+    actor: Annotated[Actor, Depends(require_verified_actor)],
+    profiles: ProfileRepositoryDep,
+) -> Actor:
+    """Actor admin de plataforma activo; `403 admin_required` si no lo es."""
+    status = await profiles.get_actor_status(str(actor.id))
+    if status is None or status[0] != "admin" or status[1]:
+        raise DomainError(
+            ErrorCode.ADMIN_REQUIRED,
+            "Esta área es solo para administración.",
+            status_code=403,
+        )
+    return actor
+
+
+AdminActor = Annotated[Actor, Depends(require_admin_actor)]
+
+
+async def require_chatting_actor(
+    actor: Annotated[Actor, Depends(require_verified_actor)],
+    profiles: ProfileRepositoryDep,
+) -> Actor:
+    """Actor que puede participar en conversaciones.
+
+    Regla única de `admin_cannot_chat` (Iteración 10): el rol `admin` de
+    plataforma es exclusivamente de moderación, así que no envía mensajes, no
+    crea conversaciones ni grupos, no reacciona, no vota encuestas ni solicita
+    unirse. Un solo helper lo aplica en todos los puntos que lo necesitan.
+    """
+    status = await profiles.get_actor_status(str(actor.id))
+    if status is not None and status[0] == "admin" and not status[1]:
+        raise DomainError(
+            ErrorCode.ADMIN_CANNOT_CHAT,
+            "La cuenta de administración no participa en los chats.",
+            status_code=403,
+        )
+    return actor
+
+
+ChattingActor = Annotated[Actor, Depends(require_chatting_actor)]
 
 
 def get_conversation_repository_dep() -> ConversationRepository:
@@ -149,3 +214,11 @@ def get_join_request_repository_dep() -> JoinRequestRepository:
 JoinRequestRepositoryDep = Annotated[
     JoinRequestRepository, Depends(get_join_request_repository_dep)
 ]
+
+
+def get_moderation_repository_dep() -> ModerationRepository:
+    """Dependencia FastAPI: repositorio de moderación (sustituible en pruebas)."""
+    return get_moderation_repository()
+
+
+ModerationRepositoryDep = Annotated[ModerationRepository, Depends(get_moderation_repository_dep)]

@@ -37,6 +37,9 @@ _SYSTEM_EVENT_TEXTS = {
     "admin_changed": "Hay un administrador nuevo en el grupo",
 }
 
+# Motivos de reporte (§18.1): mismo catálogo que `reportes_mensaje.motivo`.
+_REPORT_REASONS = ("insulto", "amenaza", "acoso", "otro")
+
 
 @dataclass(frozen=True)
 class ConversationItem:
@@ -115,6 +118,9 @@ class MessageItem:
     # Edición (§8.3, Q33): el backend guarda la versión anterior en
     # `versiones_mensaje`; aquí solo se muestra la vigente con «editado».
     edited: bool = False
+    # Reportado por este usuario (Iteración 10): el botón cambia a «reportado»
+    # y evita duplicar la queja; el backend además la rechazaría.
+    reported: bool = False
     # Reacciones vigentes (§8.5): chips emoji + count bajo la burbuja.
     reactions: list[ReactionItem] = field(default_factory=list)
     # Encuesta (§3.5): `None` cuando el mensaje es texto, sistema o eliminado.
@@ -145,6 +151,9 @@ class ConversationState(rx.State):
     current_alias: str = ""
     current_display_name: str = ""
     current_avatar_url: str = ""
+    # Rol de plataforma (§18): `admin` ve el centro de administración y no
+    # chatea; el valor lo aporta `GET /api/me` (`role`).
+    current_role: str = "user"
     profile_error: str = ""
     search_query: str = ""
     message_draft: str = ""
@@ -338,6 +347,12 @@ class ConversationState(rx.State):
         self.current_display_name = display_name
         avatar_url = body.get("avatar_url")
         self.current_avatar_url = avatar_url if isinstance(avatar_url, str) else ""
+        role = body.get("role")
+        self.current_role = role if isinstance(role, str) and role else "user"
+        # El admin de plataforma no chatea: las pantallas de chat lo mandan a
+        # su centro de administración en cuanto conocen su rol (Iteración 10).
+        if self.current_role == "admin" and self.router.page.raw_path in ("/", "/conversations"):
+            return rx.redirect("/admin")
         return []
 
     @rx.event
@@ -880,6 +895,85 @@ class ConversationState(rx.State):
             )
             for message in self.messages
         ]
+        return []
+
+    # ------------------------------------------------------------------
+    # Reporte de mensajes (Iteración 10): confirmación inline con motivo
+    # tipificado; el backend congela la instantánea y notifica al admin de
+    # plataforma vía Realtime. Solo un reporte por usuario y mensaje.
+    # ------------------------------------------------------------------
+
+    reporting_message_id: str = ""
+    report_reason: str = "insulto"
+    report_detail: str = ""
+    is_submitting_report: bool = False
+
+    @rx.event
+    def open_report(self, message_id: str) -> None:
+        """Abre el panel de reporte sobre una burbuja ajena."""
+        self.reporting_message_id = message_id
+        self.report_reason = "insulto"
+        self.report_detail = ""
+        self.reacting_message_id = ""
+        self.deleting_message_id = ""
+
+    @rx.event
+    def cancel_report(self) -> None:
+        """Cierra el panel de reporte."""
+        self.reporting_message_id = ""
+        self.report_detail = ""
+
+    @rx.event
+    def set_report_reason(self, reason: str) -> None:
+        """Fija el motivo tipificado del reporte."""
+        if reason in _REPORT_REASONS:
+            self.report_reason = reason
+
+    @rx.event
+    def set_report_detail(self, detail: str) -> None:
+        """Guarda el detalle opcional (máximo 500 caracteres)."""
+        self.report_detail = detail[:500]
+
+    @rx.event
+    def submit_report(self) -> rx.event.EventSpec | list:
+        """Envía el reporte del mensaje ajeno al backend (§18.1)."""
+        message_id = self.reporting_message_id
+        if not message_id:
+            return []
+        self.is_submitting_report = True
+        self.messages_error = ""
+        return rx.call_script(
+            fetch_script(
+                f"/api/messages/{quote(message_id, safe='')}/report",
+                method="POST",
+                payload={
+                    "reason": self.report_reason,
+                    "detail": self.report_detail.strip() or None,
+                },
+                request_id=message_id,
+            ),
+            callback=ConversationState.handle_report_result,
+        )
+
+    @rx.event
+    def handle_report_result(self, result: Any) -> list[rx.event.EventSpec]:
+        status, body, request_id = parse_response(result)
+        self.is_submitting_report = False
+        if request_id != self.reporting_message_id:
+            return []
+        if status in (200, 201):
+            self.reporting_message_id = ""
+            self.report_detail = ""
+            self.messages = [
+                replace(message, reported=True) if message.id == request_id else message
+                for message in self.messages
+            ]
+            return []
+        error_body = body if isinstance(body, dict) else {}
+        self.messages_error = self._error_message(error_body, status)
+        self.reporting_message_id = ""
+        if status == 401:
+            return [rx.redirect("/login")]
         return []
 
     # ------------------------------------------------------------------
