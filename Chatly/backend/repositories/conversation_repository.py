@@ -1030,18 +1030,6 @@ class ConversationRepository:
                     )
                 else:
                     new_admin_id = successor.usuario_id
-                    # La sucesión va por `app.transfer_group_admin` (0021):
-                    # bajo RLS la promoción directa choca con
-                    # `uq_miembros_un_admin` o la bloquea la política de
-                    # update, así que la función SECURITY DEFINER la hace
-                    # atómica antes de cerrar esta membresía.
-                    await session.execute(
-                        text(
-                            "select app.transfer_group_admin("
-                            ":conversation_id, :admin_id)"
-                        ),
-                        {"conversation_id": conversation, "admin_id": new_admin_id},
-                    )
             await self._insert_system_message(
                 session,
                 conversation,
@@ -1058,6 +1046,16 @@ class ConversationRepository:
                 ),
                 {"membership_id": membership.id},
             )
+            if new_admin_id is not None:
+                # La cesión va después de cerrar esta membresía: bajo RLS la
+                # promoción directa choca con `uq_miembros_un_admin` y, una vez
+                # salido el admin, `miembros_update_backend` ya no lo valida.
+                # `app.transfer_group_admin` (0021) es SECURITY DEFINER y el
+                # trigger `proteger_periodo_membresia` autoriza solo este caso.
+                await session.execute(
+                    text("select app.transfer_group_admin(:conversation_id, :admin_id)"),
+                    {"conversation_id": conversation, "admin_id": new_admin_id},
+                )
             if mode == "hide":
                 await self._upsert_preference(session, conversation, actor, True)
         return LeaveResponse(archived=archived, new_admin_id=new_admin_id)
