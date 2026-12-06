@@ -11,9 +11,10 @@ Memoria del proyecto entre sesiones de agente. Máximo ~50 líneas.
 - **Perfil de terceros**: `handle_conversation_detail_result` resuelve `peer_*` para directos (necesita `current_user_id` de `/api/me`) y `group_members` para grupos; el nombre del encabezado abre el perfil público en directos (`open_current_profile`) o la info del grupo (`toggle_info_panel`). El panel público ya pinta avatar e iniciales; edad/género no dependen de `age>0`.
 - **Intereses con selección fuerte**: `.chatly-profile__chip--on` y `.chatly-discover__tag--selected` con gradiente+anillo+glow+escala (patrón de auth.css).
 - **Responsive estilo WhatsApp**: `chatly-chat__info` es drawer fijo en ≤1180px (clase `chatly-chat--info-open`, botón de cierre `chatly-chat__info-close`); modal de perfil público full-screen ≤480px; breakpoints nuevos en `descubrir.css` (720/480) y `profile.css` (640/480).
-- **Iteración 10** (2026-12-06): rol admin de plataforma (`perfiles.rol`), `reportes_mensaje` con instantánea + RLS, centro `/admin` (reportes, descartar/baja lógica, usuarios, promover/degradar), aviso `moderation.report_created`, admin sin chats (`admin_cannot_chat`). Migración `0020` aplicada y probada. Cuenta admin `g27420716@gmail.com` desde el seed (`ADMIN_ACCOUNT_PASSWORD`; **falta añadirla en Render**, no bloquea: la cuenta ya existe).
-- **E2E de la tanda 11 hecha** contra producción (playwright-cli): perfil de terceros desde un chat de la bandeja, compositor con intereses, editar grupo, expulsar (204), añadir, salir con cesión de admin, drawer de info en 768 y móvil 390. Grupos de prueba dados de baja lógica.
-- Pendiente: **E2E playwright-cli de la tanda 10** (reporte→bandeja admin→descarta/baja) y la prueba manual multi-sesión del aviso Realtime. Manual: añadir `ADMIN_ACCOUNT_PASSWORD` en Render.
+- **Iteración 10** (2026-12-06): rol admin de plataforma (`perfiles.rol`), `reportes_mensaje` con instantánea + RLS, centro `/admin` (reportes, descartar/baja lógica, usuarios, promover/degradar), aviso `moderation.report_created`, admin sin chats (`admin_cannot_chat`). Migración `0020` aplicada y probada. Cuenta admin `g27420716@gmail.com`; `ADMIN_ACCOUNT_PASSWORD` **ya está en Render** (se añadió por la API v1: `PUT /v1/services/{id}/env-vars` **reemplaza todo el conjunto**).
+- **E2E de la tanda 10 hecha** contra producción: reporte con instantánea → admin ve denunciante/autor → descartar → baja lógica + reactivación desde «Usuarios» → `/admin` con 403 para no-admin → `403 admin_cannot_chat` al escribir. Hallazgos corregidos: descarte 500 (`RETURNING`), redirect del admin con barra final, reporte de encuesta 500 (contenido NULL).
+- **E2E de la tanda 11 hecha**: perfil de terceros desde un chat de la bandeja, compositor con intereses, editar grupo, expulsar (204), añadir, salir con cesión de admin, drawer de info en 768 y móvil 390. Grupos de prueba dados de baja lógica.
+- Pendiente: la bandeja de `/admin` no se refresca sola con el aviso Realtime (el banner sí aparece en la sesión de conversaciones); es la limitación conocida. Descartar reportes ya existentes deja el historial limpio.
 - Desplegada en Render: https://chatly-3lh3.onrender.com (Docker, Free, auto-deploy desde `main`). `.css` de `assets/` NO admite encabezado `#`: usar `/* */`.
 
 ## Decisiones (y por qué)
@@ -33,6 +34,9 @@ Memoria del proyecto entre sesiones de agente. Máximo ~50 líneas.
 - `DELETE .../members/{uid}` responde **204**: al manejar respuestas, aceptar 200/201/204 (costó un bug que dejaba la lista sin refrescar).
 - Los triggers `proteger_*` revalidan `is_active_admin` en CADA UPDATE: un cambio de rol interno (sucesión) debe ir por función `SECURITY DEFINER` con una rama explícita; si no, 42501.
 - El MCP de Supabase corre como `postgres` (BYPASSRLS): no sirve para probar caminos con RLS; validar en producción o con `set role` (no permitido).
+- La API v1 de Render (`PUT /v1/services/{id}/env-vars`) **reemplaza todas** las variables: siempre enviar el conjunto completo. La CLI `render` v2.20 no tiene subcomando `env`; la clave está en `~/.render/cli.yaml`.
+- Los mensajes `poll` no tienen `mensajes.contenido` (la pregunta vive en `encuestas`) y `ck_reportes_mensaje_contenido` exige 1–4000 caracteres: cualquier instantánea debe componer texto.
+- `router.page.raw_path` puede llegar con barra final (`/conversations/`): normalizar con `rstrip("/") or "/"` antes de comparar rutas.
 - SQLAlchemy text() + cast: `:param::int` no es bindparam; usar `cast(:param as int)`.
 - Dockerfile de Render: toda variable obligatoria de `Settings` necesita marcador ficticio en `RUN ... reflex export`.
 - Tests con dobles no ejercitan RLS/Storage: validar en vivo como `chatly_app`; `SUPABASE_SERVICE_ROLE_KEY` solo en backend/seed.
