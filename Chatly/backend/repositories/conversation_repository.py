@@ -1030,6 +1030,18 @@ class ConversationRepository:
                     )
                 else:
                     new_admin_id = successor.usuario_id
+                    # La sucesión va por `app.transfer_group_admin` (0021):
+                    # bajo RLS la promoción directa choca con
+                    # `uq_miembros_un_admin` o la bloquea la política de
+                    # update, así que la función SECURITY DEFINER la hace
+                    # atómica antes de cerrar esta membresía.
+                    await session.execute(
+                        text(
+                            "select app.transfer_group_admin("
+                            ":conversation_id, :admin_id)"
+                        ),
+                        {"conversation_id": conversation, "admin_id": new_admin_id},
+                    )
             await self._insert_system_message(
                 session,
                 conversation,
