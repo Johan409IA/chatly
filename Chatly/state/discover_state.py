@@ -267,9 +267,7 @@ class DiscoverState(rx.State):
             # un texto sin resultados).
             self.groups = self._parse_groups(body)
         self.groups_cursor = str(body.get("next_cursor") or "")
-        self.has_more_groups = (
-            self.groups_cursor != "" and request_id != "groups-search"
-        )
+        self.has_more_groups = self.groups_cursor != "" and request_id != "groups-search"
         return []
 
     @rx.event

@@ -1077,6 +1077,32 @@ Chatly no implementará un sistema independiente de amistades, seguidores/seguid
 
 ---
 
+# Parte III — Moderación básica (Iteración 10, 2026-12-05)
+
+Decisión de Johan que amplía la V1: la aplicación incorpora **moderación básica** (reportes de mensajes y baja lógica de cuentas), superando la exclusión «sin reportes ni moderación» de las decisiones base. Quedan fuera el bloqueo entre usuarios, las sanciones automáticas y la moderación avanzada.
+
+### M1 — Rol de administrador de plataforma
+
+Existe un rol de plataforma en `perfiles.rol` (`user`/`admin`), distinto del rol de grupo. El admin de plataforma es **exclusivamente moderador**: no chatea (no envía mensajes, no crea conversaciones ni grupos, no reacciona ni vota encuestas, no solicita unirse), no aparece en búsquedas de usuarios, Descubrir ni perfiles públicos, y su vista principal es el centro de administración. Existe una única cuenta dedicada (creada por el seed, ya verificada); nuevos admins se promueven desde el propio centro.
+
+### M2 — Reporte de mensajes
+
+Cualquier usuario verificado puede reportar un mensaje **ajeno** dentro de un chat donde participa, eligiendo motivo (insulto, amenaza, acoso u otro) y detalle opcional (≤500). No se puede reportar el propio mensaje ni duplicar la queja del mismo mensaje. El reporte congela una instantánea del contenido para que el admin juzgue lo que se reportó aunque el autor edite o borre después.
+
+### M3 — Notificación al administrador
+
+Al crearse un reporte, todos los admins activos reciben un aviso en tiempo real (`moderation.report_created` por su topic privado). El aviso es efímero: la bandeja del centro de administración es la fuente de verdad y muestra el mensaje reportado, el denunciante y el autor.
+
+### M4 — Decisión del administrador
+
+El admin puede **descartar** el reporte (sin sanción) o **dar de baja la cuenta** del autor del mensaje. La baja es lógica (`perfiles.eliminado_en`), reversible y conserva los mensajes del sancionado. El admin no actúa sobre su propia cuenta ni sobre otras cuentas de administración, y no puede degradar al último admin. Toda acción se audita.
+
+### M5 — Gestión de usuarios
+
+Además de los reportes, el centro de administración permite listar cuentas (con filtro), dar de baja y reactivar cuentas, y promover/degradar administradores, siempre con confirmación previa y registro de auditoría.
+
+---
+
 # Resumen del alcance funcional
 
 La V1 de Chatly comprende:
@@ -1088,10 +1114,11 @@ La V1 de Chatly comprende:
 5. **Grupos descubribles**, privados por defecto y publicables por decisión de su administrador.
 6. **Solicitudes de incorporación**, con aprobación administrativa, una solicitud pendiente global por usuario, caducidad, periodos de espera y notificaciones internas.
 7. **Trazabilidad y borrado lógico**, con conservación de membresías, versiones y registros de auditoría según las decisiones base.
+8. **Moderación básica** (Iteración 10): reporte de mensajes, centro de administración para el admin de plataforma y baja lógica reversible de cuentas.
 
 No se añadirá un sistema de amistades, seguidores, solicitudes de contacto, bloqueo ni moderación avanzada en la V1. La funcionalidad social se apoya en las conversaciones privadas y las membresías grupales existentes.
 
 ## Exclusiones
 
-Se mantienen las exclusiones de la V1 documentadas en `chatly.md`: aplicaciones móviles nativas, llamadas, archivos adjuntos en conversaciones, notificaciones push, encuestas anónimas, bots, invitaciones a grupos mediante enlaces, última conexión, bloqueo/reportes/moderación avanzada, panel de auditoría para usuarios, eliminación de cuentas, entre otras.
+Se mantienen las exclusiones de la V1 documentadas en `chatly.md`: aplicaciones móviles nativas, llamadas, archivos adjuntos en conversaciones, notificaciones push, encuestas anónimas, bots, invitaciones a grupos mediante enlaces, última conexión, bloqueo entre usuarios, sanciones automáticas/moderación avanzada, panel de auditoría para usuarios, eliminación física de cuentas, entre otras.
 

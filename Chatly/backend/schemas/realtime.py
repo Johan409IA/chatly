@@ -26,6 +26,7 @@ SocialEvent = Literal[
     "join_request.created",
     "join_request.resolved",
     "conversation.access_revoked",
+    "moderation.report_created",
     "discover.person_hidden",
     "discover.group_unpublished",
 ]

@@ -44,6 +44,12 @@ class _FakeProfileRepository:
         self.updated: list[tuple[str, str]] = []
         self.cleared: list[str] = []
 
+    async def get_actor_status(self, user_id: str) -> tuple[str, bool]:
+        return ("user", False)
+
+    async def is_verified(self, user_id: str) -> bool:
+        return True
+
     async def update_avatar(self, user_id: str, object_path: str) -> None:
         self.updated.append((user_id, object_path))
         self.avatar_path = object_path

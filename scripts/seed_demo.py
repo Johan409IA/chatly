@@ -170,6 +170,14 @@ _ACCOUNTS = (
 )
 _ACCOUNT_BY_KEY = {account.key: account for account in _ACCOUNTS}
 
+# Cuenta dedicada de administración (Iteración 10): rol de plataforma, no
+# chatea. La contraseña llega por entorno para no committear credenciales.
+_ADMIN_EMAIL = "g27420716@gmail.com"
+_ADMIN_ALIAS = "chatly_admin"
+_ADMIN_DISPLAY_NAME = "Administración"
+_ADMIN_BIRTH_DATE = date(1990, 1, 1)
+_ADMIN_PASSWORD_ENV = "ADMIN_ACCOUNT_PASSWORD"
+
 _GROUP_FULL_NAME = "Chatly Demo Completo"
 _GROUP_DISCOVERABLE_NAME = "Chatly Demo Comunidad"
 _GROUP_PRIVATE_NAME = "Chatly Demo Privado"
@@ -499,6 +507,82 @@ async def _ensure_profiles(
             )
 
     return ids
+
+
+async def _ensure_admin_account(
+    admin: SupabaseAdminClient,
+    repository: ProfileRepository,
+) -> str:
+    """Crea o reconcilia la cuenta dedicada de administración (Iteración 10).
+
+    La cuenta nace ya confirmada (`email_confirm: true`): no necesita recibir
+    el correo de verificación. Su perfil lleva `rol='admin'`; el rol vive en
+    `perfiles` y solo este seed lo escribe. La contraseña se toma de
+    `ADMIN_ACCOUNT_PASSWORD` únicamente cuando la cuenta no existe todavía.
+    """
+    indexed = _index_users(await admin.list_users())
+    auth_user = indexed.get(_ADMIN_EMAIL)
+    password = os.getenv(_ADMIN_PASSWORD_ENV, "").strip()
+
+    if auth_user is None:
+        if not password:
+            raise SeedError(
+                "La cuenta admin no existe: define ADMIN_ACCOUNT_PASSWORD en el"
+                " entorno para crearla (no se commitea en el repositorio)."
+            )
+        if not password_is_strong(password):
+            raise SeedError("La contraseña de ADMIN_ACCOUNT_PASSWORD no cumple la política.")
+        body = await admin.create_confirmed_user(_ADMIN_EMAIL, password)
+        created_payload = body.get("user", body)
+        if not isinstance(created_payload, dict):
+            raise SeedError("Supabase Auth Admin devolvió un formato inesperado para el admin.")
+        created: dict[str, Any] = created_payload
+        user_id = _user_id(created)
+        auth_user = {
+            **created,
+            "id": user_id,
+            "email": _ADMIN_EMAIL,
+            "email_confirmed_at": created.get("email_confirmed_at") or "created-confirmed",
+        }
+
+    assert auth_user is not None
+    user_id = _user_id(auth_user)
+    profile = await repository.get_profile(user_id)
+    if profile is None:
+        if await repository.alias_exists(_ADMIN_ALIAS):
+            raise SeedError(
+                f"El alias {_ADMIN_ALIAS!r} ya pertenece a otro perfil; no se modificó."
+            )
+        await repository.create_profile(
+            user_id=user_id,
+            alias=_ADMIN_ALIAS,
+            display_name=_ADMIN_DISPLAY_NAME,
+            birth_date=_ADMIN_BIRTH_DATE,
+            gender="masculino",
+            email=_ADMIN_EMAIL,
+            interest_ids=[],
+        )
+    elif profile.alias != _ADMIN_ALIAS:
+        raise SeedError(
+            f"El perfil de {_ADMIN_EMAIL} no coincide con la identidad admin esperada; "
+            "no se sobrescribió."
+        )
+
+    me = await repository.get_me(user_id, email=_ADMIN_EMAIL)
+    if me is None:
+        raise SeedError("No se pudo leer el perfil del admin después de crearlo.")
+    if not _confirmed(auth_user) or not me.email_verified:
+        await admin.confirm_user_email(user_id)
+        me = await repository.get_me(user_id, email=_ADMIN_EMAIL)
+        if me is None or not me.email_verified:
+            raise SeedError("El trigger de confirmación no verificó el perfil del admin.")
+
+    await _actor_rows(
+        user_id,
+        "update public.perfiles set rol = 'admin' where id = :id and rol <> 'admin' returning id",
+        {"id": user_id},
+    )
+    return user_id
 
 
 async def _find_group(
@@ -1194,6 +1278,7 @@ async def _run_seed(admin: SupabaseAdminClient) -> None:
     auth_users = await _ensure_auth_users(admin)
     profile_repository = get_profile_repository()
     actor_ids = await _ensure_profiles(admin, auth_users, profile_repository)
+    await _ensure_admin_account(admin, profile_repository)
 
     conversation_repository = get_conversation_repository()
     join_repository = get_join_request_repository()
@@ -1274,7 +1359,9 @@ async def _run_seed(admin: SupabaseAdminClient) -> None:
 
     print(
         "Seed demo reconciliado: 10 perfiles verificados, directos y grupos, "
-        "mensajes, encuestas y solicitudes. Las contraseñas existentes no se modificaron."
+        "mensajes, encuestas y solicitudes, más la cuenta admin "
+        f"({_ADMIN_EMAIL}, rol de plataforma, sin chats). "
+        "Las contraseñas existentes no se modificaron."
     )
 
 

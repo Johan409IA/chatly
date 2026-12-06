@@ -73,6 +73,7 @@ _PEOPLE_SQL = text(
         join public.intereses_usuario iu on iu.usuario_id = p.id
         where p.id <> :actor_id
           and p.eliminado_en is null
+          and p.rol = 'user'
           and p.visibilidad_publica = true
           and p.correo_verificado_en is not null
           and iu.interes_id in (select interes_id from actor_interests)
@@ -245,6 +246,7 @@ _PUBLIC_PROFILE_SQL = text(
     from public.perfiles p
     where p.id = :user_id
       and p.eliminado_en is null
+      and p.rol = 'user'
       and p.correo_verificado_en is not null
     """
 )
@@ -256,6 +258,7 @@ _PRESENCE_VISIBLE_SQL = text(
         from public.perfiles p
         where p.id = :user_id
           and p.eliminado_en is null
+          and p.rol = 'user'
           and p.correo_verificado_en is not null
           and p.visibilidad_publica = true
     )

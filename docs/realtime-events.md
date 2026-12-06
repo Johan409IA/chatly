@@ -73,7 +73,7 @@ presence:user:<uuid>
 
 notifications:user:<uuid>
 └── broadcast         (join_request.created, join_request.resolved,
-                      conversation.access_revoked)
+                      conversation.access_revoked, moderation.report_created)
 
 discover:global
 └── broadcast         (discover.person_hidden, discover.group_unpublished)
@@ -292,7 +292,26 @@ El cliente desuscribe el topic `conversation:<conversation_id>` y elimina de su 
 
 Una salida voluntaria iniciada por el propio usuario no necesita este aviso: el cliente conoce la operación y desuscribe el canal tras recibir la respuesta de la API.
 
-### 5.3 Invalidaciones de Descubrir
+### 5.3 Aviso de moderación (Iteración 10)
+
+Cuando un usuario reporta un mensaje ajeno, el trigger `trg_reportes_notificar_creacion` (migración `0020_rol_admin_reportes`) publica el evento privado `moderation.report_created` en el topic de **cada administrador de plataforma activo** (`perfiles.rol = 'admin'` y `eliminado_en is null`):
+
+```json
+{
+  "event": "moderation.report_created",
+  "payload": {
+    "report_id": "uuid",
+    "message_id": "uuid",
+    "sent_at": "2026-12-05T14:05:00Z"
+  }
+}
+```
+
+- El payload es mínimo a propósito: el contenido del mensaje, el reportante y el autor los consulta el admin desde `GET /api/admin/reports` (fuente de verdad: `reportes_mensaje`).
+- El aviso es efímero; si el admin no tiene una sesión activa, el reporte sigue pendiente en su bandeja.
+- El evento entra en la lista blanca de `app.publish_social_event` y requiere destinatario (22023 si falta).
+
+### 5.4 Invalidaciones de Descubrir
 
 El topic privado `discover:global` permite retirar datos que ya no deben mostrarse en listas abiertas de Descubrir. No se utiliza para enviar recomendaciones completas ni para recalcularlas automáticamente.
 

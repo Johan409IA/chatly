@@ -1,0 +1,349 @@
+/* Chatly — centro de administración (Iteración 10).
+
+   Mismo lenguaje nocturno de cristal que perfil y chat: canvas #060a14,
+   paneles glass, acento #3d8bff. Reutiliza `chatly-profile__back*` para el
+   enlace superior y define la familia `chatly-admin__*`. */
+
+body:has(.chatly-admin) {
+  background: #060a14;
+}
+
+.chatly-admin {
+  --chatly-admin-ink: #eaf0ff;
+  --chatly-admin-ink-strong: #f7f9ff;
+  --chatly-admin-muted: #96a4c0;
+  --chatly-admin-accent: #3d8bff;
+  --chatly-admin-accent-bright: #79b7ff;
+  --chatly-admin-accent-soft: rgba(61, 139, 255, 0.16);
+  --chatly-admin-danger: #ff5d6c;
+  --chatly-admin-danger-soft: rgba(255, 93, 108, 0.14);
+  --chatly-admin-panel: rgba(15, 23, 42, 0.88);
+  --chatly-admin-line: rgba(148, 168, 214, 0.13);
+
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  min-height: 100vh;
+  padding: 32px 20px 48px;
+  box-sizing: border-box;
+  background:
+    radial-gradient(55% 45% at 6% 4%, rgba(48, 104, 214, 0.3), transparent 72%),
+    radial-gradient(50% 45% at 96% 96%, rgba(33, 77, 172, 0.22), transparent 72%),
+    radial-gradient(45% 55% at 58% 0%, rgba(72, 140, 255, 0.09), transparent 75%),
+    #060a14;
+  color: var(--chatly-admin-ink);
+  font-family: "Inter", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+}
+
+.chatly-admin__inner {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  width: 100%;
+  max-width: 760px;
+}
+
+.chatly-admin__topbar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.chatly-admin__title-icon {
+  color: var(--chatly-admin-accent-bright);
+}
+
+.chatly-admin__title {
+  color: var(--chatly-admin-ink-strong);
+  letter-spacing: -0.035em;
+}
+
+.chatly-admin__pending-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--chatly-admin-line);
+  background: rgba(255, 255, 255, 0.045);
+  color: var(--chatly-admin-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.chatly-admin__pending-badge--on {
+  border-color: rgba(61, 139, 255, 0.5);
+  background: var(--chatly-admin-accent-soft);
+  color: var(--chatly-admin-accent-bright);
+}
+
+.chatly-admin__tabs {
+  width: 100%;
+}
+
+.chatly-admin__tab {
+  padding: 7px 16px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  color: var(--chatly-admin-muted);
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 160ms ease;
+}
+
+.chatly-admin__tab:hover {
+  color: var(--chatly-admin-ink);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.chatly-admin__tab--on {
+  border-color: rgba(61, 139, 255, 0.5);
+  background: var(--chatly-admin-accent-soft);
+  color: var(--chatly-admin-accent-bright);
+}
+
+.chatly-admin__status {
+  width: 100%;
+  padding: 48px 0;
+}
+
+.chatly-admin__section-caption {
+  color: var(--chatly-admin-muted);
+  font-size: 0.9rem;
+  line-height: 1.5;
+  margin: 0;
+}
+
+.chatly-admin__heading,
+.chatly-admin h4,
+.rt-Heading {
+  color: var(--chatly-admin-ink-strong);
+}
+
+.chatly-admin__report-card {
+  padding: 16px 18px;
+  border-radius: 16px;
+  border: 1px solid var(--chatly-admin-line);
+  background: var(--chatly-admin-panel);
+  box-shadow: 0 18px 40px rgba(2, 6, 18, 0.35);
+}
+
+.chatly-admin__report-card--resolved {
+  opacity: 0.75;
+}
+
+.chatly-admin__reason-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(61, 139, 255, 0.5);
+  background: var(--chatly-admin-accent-soft);
+  color: var(--chatly-admin-accent-bright);
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.chatly-admin__reason-badge--danger {
+  border-color: rgba(255, 93, 108, 0.5);
+  background: var(--chatly-admin-danger-soft);
+  color: #ffb3ba;
+}
+
+.chatly-admin__reason-badge--soft {
+  border-color: var(--chatly-admin-line);
+  background: rgba(255, 255, 255, 0.045);
+  color: var(--chatly-admin-muted);
+}
+
+.chatly-admin__date {
+  color: var(--chatly-admin-muted);
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.chatly-admin__message-box {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--chatly-admin-line);
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.chatly-admin__message-content {
+  margin: 0;
+  color: var(--chatly-admin-ink);
+  font-size: 0.95rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.chatly-admin__message-content--muted {
+  color: var(--chatly-admin-muted);
+}
+
+.chatly-admin__actor-icon {
+  color: var(--chatly-admin-accent-bright);
+  flex-shrink: 0;
+}
+
+.chatly-admin__actor-label {
+  margin: 0;
+  color: var(--chatly-admin-muted);
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.chatly-admin__actor-name {
+  margin: 0;
+  color: var(--chatly-admin-ink);
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.chatly-admin__detail {
+  margin: 0;
+  color: var(--chatly-admin-muted);
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+
+.chatly-admin__confirm-label {
+  color: var(--chatly-admin-ink);
+  font-size: 0.88rem;
+  font-weight: 500;
+}
+
+.chatly-admin__confirm-accept {
+  background: linear-gradient(180deg, #5aa3ff, #2a6ff0);
+  color: #ffffff;
+}
+
+.chatly-admin__confirm-danger {
+  background: linear-gradient(180deg, #ff6b79, #e03e4e);
+  color: #ffffff;
+}
+
+.chatly-admin__action-danger {
+  border: 1px solid rgba(255, 93, 108, 0.4);
+  background: var(--chatly-admin-danger-soft);
+  color: #ffb3ba;
+}
+
+.chatly-admin__action-danger:hover {
+  border-color: rgba(255, 93, 108, 0.65);
+  color: #ffd3d7;
+}
+
+.chatly-admin__empty {
+  color: var(--chatly-admin-muted);
+  font-size: 0.9rem;
+  margin: 0;
+}
+
+.chatly-admin__empty-wrap {
+  width: 100%;
+  padding: 28px 0;
+  border-radius: 16px;
+  border: 1px dashed var(--chatly-admin-line);
+}
+
+.chatly-admin__history-title {
+  margin-top: 8px;
+}
+
+.chatly-admin__search {
+  width: 100%;
+}
+
+.chatly-admin__avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid rgba(61, 139, 255, 0.35);
+  background: var(--chatly-admin-accent-soft);
+  flex-shrink: 0;
+}
+
+.chatly-admin__avatar-text {
+  margin: 0;
+  color: var(--chatly-admin-accent-bright);
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.chatly-admin__user-name {
+  margin: 0;
+  color: var(--chatly-admin-ink-strong);
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.chatly-admin__user-alias {
+  margin: 0;
+  color: var(--chatly-admin-muted);
+  font-size: 0.82rem;
+}
+
+.chatly-admin__role-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+
+.chatly-admin__role-badge--on {
+  border: 1px solid rgba(61, 139, 255, 0.5);
+  background: var(--chatly-admin-accent-soft);
+  color: var(--chatly-admin-accent-bright);
+}
+
+.chatly-admin__role-badge--danger {
+  border: 1px solid rgba(255, 93, 108, 0.5);
+  background: var(--chatly-admin-danger-soft);
+  color: #ffb3ba;
+}
+
+/* Adaptación Radix: cualquier control nuevo debe oscurecerse aquí. */
+.chatly-admin .rt-TextFieldRoot,
+.chatly-admin .rt-TextFieldInput {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: var(--chatly-admin-line);
+  color: var(--chatly-admin-ink);
+  --color-panel-solid: rgba(255, 255, 255, 0.05);
+}
+
+.chatly-admin .rt-TextFieldInput::placeholder {
+  color: var(--chatly-admin-muted);
+}
+
+.chatly-admin .rt-Button.variant-ghost {
+  color: var(--chatly-admin-accent-bright);
+}
+
+.chatly-admin .rt-Button.variant-ghost:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--chatly-admin-ink-strong);
+}
+
+.chatly-admin .rt-Callout.Root {
+  --callout-border-radius: 12px;
+}
+
+@media (max-width: 640px) {
+  .chatly-admin {
+    padding: 20px 14px 40px;
+  }
+
+  .chatly-admin__report-card {
+    padding: 14px;
+  }
+}

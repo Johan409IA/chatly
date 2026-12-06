@@ -90,6 +90,7 @@ class ProfileMeDTO(BaseModel):
     alias_changed_at: datetime | None = None
     can_change_alias: bool
     is_public: bool
+    role: str = "user"
     interests: list[InterestTagDTO] = Field(default_factory=list)
     created_at: datetime
 

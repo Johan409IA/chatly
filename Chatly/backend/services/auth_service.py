@@ -19,6 +19,7 @@ from fastapi import Depends
 
 from Chatly.backend.core.errors import (
     ConflictError,
+    DomainError,
     ErrorCode,
     UnauthorizedError,
     ValidationError,
@@ -117,6 +118,14 @@ class AuthService:
         # en un hilo porque el JWKS se descarga con I/O síncrono.
         actor = await asyncio.to_thread(get_jwt_verifier().verify, auth_session.access_token)
         auth_session.user.id = str(actor.id)
+        # Una cuenta dada de baja por moderación no inicia sesión (Iteración 10).
+        status = await self._profiles.get_actor_status(auth_session.user.id)
+        if status is not None and status[1]:
+            raise DomainError(
+                ErrorCode.ACCOUNT_DELETED,
+                "Tu cuenta ha sido desactivada por incumplir las normas de la comunidad.",
+                status_code=403,
+            )
         profile = await self._profiles.get_profile(auth_session.user.id)
         if profile is not None:
             auth_session.user.alias = profile.alias

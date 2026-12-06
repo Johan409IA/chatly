@@ -226,7 +226,7 @@ class ProfileRepository:
                     text(
                         "select p.id, p.alias, p.nombre_visible, p.ruta_avatar,"
                         " p.fecha_nacimiento, p.genero, p.alias_cambiado_en,"
-                        " p.visibilidad_publica, p.creado_en,"
+                        " p.visibilidad_publica, p.creado_en, p.rol,"
                         " (p.correo_verificado_en is not null) as correo_verificado,"
                         " date_part('year', age(now(), p.fecha_nacimiento))::int as edad,"
                         " i.id as interes_id, i.nombre as interes_nombre,"
@@ -264,6 +264,7 @@ class ProfileRepository:
             alias_changed_at=first.alias_cambiado_en,
             can_change_alias=alias_is_changeable(first.alias_cambiado_en),
             is_public=bool(first.visibilidad_publica),
+            role=first.rol,
             interests=interests,
             created_at=first.creado_en,
         )
@@ -469,7 +470,8 @@ class ProfileRepository:
                     await session.execute(
                         text(
                             "select id, alias, nombre_visible, ruta_avatar from public.perfiles"
-                            " where eliminado_en is null and id <> :actor_id"
+                            " where eliminado_en is null and rol = 'user'"
+                            " and id <> :actor_id"
                             " and alias ilike :patron"
                             " order by alias"
                             f" limit {_SEARCH_LIMIT}"
@@ -507,6 +509,28 @@ class ProfileRepository:
                 {"id": user_id},
             )
             return bool(result.scalar())
+
+    async def get_actor_status(self, user_id: str) -> tuple[str, bool] | None:
+        """Rol de plataforma y estado de baja del perfil del actor.
+
+        `("admin", False)` = admin de plataforma activo; `(rol, True)` = cuenta
+        dada de baja. `None` si el perfil no existe aún (registro incompleto).
+        Fuente única para `require_verified_actor`, `require_admin_actor` y
+        `require_chatting_actor`: la regla se escribe una vez.
+        """
+        async with actor_transaction(UUID(user_id)) as session:
+            row = (
+                await session.execute(
+                    text(
+                        "select rol, (eliminado_en is not null) as eliminado"
+                        " from public.perfiles where id = :id"
+                    ),
+                    {"id": user_id},
+                )
+            ).first()
+        if row is None:
+            return None
+        return (row.rol, bool(row.eliminado))
 
 
 @lru_cache

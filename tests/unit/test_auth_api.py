@@ -78,6 +78,9 @@ class _FakeProfileRepository:
     async def is_verified(self, user_id: str) -> bool:
         return user_id in self.verified
 
+    async def get_actor_status(self, user_id: str) -> tuple[str, bool]:
+        return ("user", False)
+
 
 class _FakeInterestRepository:
     """Doble del repositorio de intereses: catálogo en memoria."""

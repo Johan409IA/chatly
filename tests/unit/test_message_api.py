@@ -204,6 +204,9 @@ class _FakeVerifiedProfiles:
     async def is_verified(self, user_id: str) -> bool:
         return self.verified
 
+    async def get_actor_status(self, user_id: str) -> tuple[str, bool]:
+        return ("user", False)
+
 
 @pytest.fixture
 def cliente(monkeypatch) -> TestClient:

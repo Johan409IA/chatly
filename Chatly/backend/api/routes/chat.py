@@ -15,6 +15,7 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Query, Response
 
 from Chatly.backend.api.deps import (
+    ChattingActor,
     ConversationRepositoryDep,
     MessageRepositoryDep,
     VerifiedActor,
@@ -59,7 +60,7 @@ async def list_conversations(
 
 @router.post("/api/conversations/direct", response_model=DirectConversationResponse)
 async def open_direct(
-    actor: VerifiedActor,
+    actor: ChattingActor,
     body: DirectConversationBody,
     repository: ConversationRepositoryDep,
 ) -> DirectConversationResponse:
@@ -69,7 +70,7 @@ async def open_direct(
 
 @router.post("/api/conversations/groups", response_model=ConversationDetail, status_code=201)
 async def create_group(
-    actor: VerifiedActor,
+    actor: ChattingActor,
     body: CreateGroupBody,
     repository: ConversationRepositoryDep,
 ) -> ConversationDetail:
@@ -106,7 +107,7 @@ async def rename_group(
     status_code=201,
 )
 async def add_member(
-    actor: VerifiedActor,
+    actor: ChattingActor,
     conversation_id: UUID,
     body: AddMemberBody,
     repository: ConversationRepositoryDep,
@@ -176,7 +177,7 @@ async def list_messages(
 
 @router.post("/api/conversations/{conversation_id}/messages", response_model=SendMessageResponse)
 async def send_message(
-    actor: VerifiedActor,
+    actor: ChattingActor,
     conversation_id: UUID,
     body: SendMessageBody,
     repository: MessageRepositoryDep,
@@ -211,7 +212,7 @@ async def mark_read(
 
 @router.post("/api/messages/direct", response_model=DirectMessageResponse)
 async def send_direct_message(
-    actor: VerifiedActor,
+    actor: ChattingActor,
     body: DirectMessageBody,
     repository: MessageRepositoryDep,
     response: Response,
@@ -236,7 +237,7 @@ async def send_direct_message(
 
 @router.patch("/api/messages/{message_id}", response_model=Message)
 async def edit_message(
-    actor: VerifiedActor,
+    actor: ChattingActor,
     message_id: UUID,
     body: EditMessageBody,
     repository: MessageRepositoryDep,
@@ -247,7 +248,7 @@ async def edit_message(
 
 @router.delete("/api/messages/{message_id}", status_code=204)
 async def delete_message(
-    actor: VerifiedActor,
+    actor: ChattingActor,
     message_id: UUID,
     repository: MessageRepositoryDep,
 ) -> Response:
@@ -261,7 +262,7 @@ async def delete_message(
     response_model=list[ReactionSummary],
 )
 async def set_reaction(
-    actor: VerifiedActor,
+    actor: ChattingActor,
     message_id: UUID,
     body: ReactionBody,
     repository: MessageRepositoryDep,
@@ -272,7 +273,7 @@ async def set_reaction(
 
 @router.delete("/api/messages/{message_id}/reaction", status_code=204)
 async def remove_reaction(
-    actor: VerifiedActor,
+    actor: ChattingActor,
     message_id: UUID,
     repository: MessageRepositoryDep,
 ) -> Response:

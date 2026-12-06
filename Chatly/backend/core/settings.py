@@ -38,6 +38,7 @@ class Settings(BaseSettings):
     rate_limit_join_request_create_per_minute: int = 10
     rate_limit_join_request_query_per_minute: int = 60
     rate_limit_avatar_upload_per_minute: int = 10
+    rate_limit_report_create_per_minute: int = 10
 
     # Frontend y API viven en puertos distintos en desarrollo. El navegador
     # necesita la URL absoluta del API y CORS con credenciales.

@@ -4,7 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Response
 
-from Chatly.backend.api.deps import PollRepositoryDep, VerifiedActor
+from Chatly.backend.api.deps import ChattingActor, PollRepositoryDep, VerifiedActor
 from Chatly.backend.schemas.polls import (
     CreatePollRequest,
     CreatePollResponse,
@@ -22,7 +22,7 @@ router = APIRouter(tags=["polls"])
     status_code=201,
 )
 async def create_poll(
-    actor: VerifiedActor,
+    actor: ChattingActor,
     conversation_id: UUID,
     body: CreatePollRequest,
     repository: PollRepositoryDep,
@@ -85,7 +85,7 @@ async def delete_poll(
 
 @router.put("/api/polls/{poll_id}/vote", response_model=Poll)
 async def vote_poll(
-    actor: VerifiedActor,
+    actor: ChattingActor,
     poll_id: UUID,
     body: VoteRequest,
     repository: PollRepositoryDep,
