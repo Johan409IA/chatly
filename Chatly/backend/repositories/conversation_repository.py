@@ -1030,24 +1030,6 @@ class ConversationRepository:
                     )
                 else:
                     new_admin_id = successor.usuario_id
-                    # La sucesión va ANTES de marcar la salida: la política
-                    # `miembros_update_backend` exige ser admin activo y, tras
-                    # `salido_en`, el UPDATE matchearía 0 filas en silencio.
-                    await session.execute(
-                        text(
-                            "update public.miembros_conversacion set rol = 'admin' "
-                            "where conversacion_id = :conversation_id and usuario_id = :user_id "
-                            "and salido_en is null"
-                        ),
-                        {"conversation_id": conversation, "user_id": new_admin_id},
-                    )
-                    await session.execute(
-                        text(
-                            "update public.conversaciones set administrador_id = :admin_id "
-                            "where id = :conversation_id"
-                        ),
-                        {"conversation_id": conversation, "admin_id": new_admin_id},
-                    )
             await self._insert_system_message(
                 session,
                 conversation,
